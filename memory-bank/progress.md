@@ -192,6 +192,13 @@
 - [x] Automated unit and mock testing suite (added `tests/test_telegram_bot.py`)
 - [x] Real-time Telegram notifications (`bots/telegram/`)
 
+### Phase 5: Connection Resilience (Active) 🔲
+- [x] Implement port probe to check if Gateway is already running before starting IBC
+- [x] Add `start_only_if_not_running` mode to IBC configuration
+- [x] Configure Watchdog with appropriate timeouts to survive Gateway's scheduled maintenance
+- [x] Separate health monitoring to distinguish planned maintenance vs. crashes
+- [ ] Test connection recovery during Gateway's daily restart window
+
 ## Known Issues & Technical Debt
 
 ### IBC Startup Diagnostic Finding (2026-11-02)

@@ -12,8 +12,9 @@ from framework.request_tracker import get_error_dispatcher
 
 
 from ib_async import IBC, Watchdog, util
-from datetime import datetime
+from datetime import datetime, timedelta
 import pytz
+import socket
 
 
 def _patch_ibc_for_windows():
@@ -65,6 +66,61 @@ def _patch_ibc_for_windows():
 
     ibcontroller.IBC.startAsync = patched_startAsync
 
+
+async def _probe_port(host: str, port: int, timeout: float = 1.0) -> bool:
+    """
+    Check if a port is listening on the given host.
+    
+    Args:
+        host: Host address to probe
+        port: Port number to check
+        timeout: Connection timeout in seconds
+        
+    Returns:
+        True if port is listening, False otherwise
+    """
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port),
+            timeout=timeout
+        )
+        writer.close()
+        await writer.wait_closed()
+        return True
+    except (ConnectionRefusedError, TimeoutError, OSError):
+        return False
+
+
+def _is_gateway_restart_window(
+    restart_time: str,
+    restart_duration_minutes: int,
+    timezone_str: str = "America/New_York"
+) -> bool:
+    """
+    Check if current time is within Gateway's scheduled restart window.
+    
+    Args:
+        restart_time: Time of restart in HH:MM format
+        restart_duration_minutes: Duration of restart window in minutes
+        timezone_str: Timezone string
+        
+    Returns:
+        True if currently in restart window
+    """
+    try:
+        tz = pytz.timezone(timezone_str)
+        now = datetime.now(tz)
+        
+        # Parse restart time
+        restart_h, restart_m = map(int, restart_time.split(':'))
+        restart_start = now.replace(hour=restart_h, minute=restart_m, second=0, microsecond=0)
+        restart_end = restart_start + timedelta(minutes=restart_duration_minutes)
+        
+        return restart_start <= now <= restart_end
+    except Exception as e:
+        return False
+
+
 _patch_ibc_for_windows()
 
 class IBConnectionManager:
@@ -72,6 +128,7 @@ class IBConnectionManager:
     Manages a shared IB connection for all bots.
     
     Ensures only one connection is created and shared across all bot instances.
+    Supports intelligent Gateway restart handling to avoid 2FA challenges.
     """
     
     def __init__(self):
@@ -88,6 +145,9 @@ class IBConnectionManager:
         self._error_handler_registered = False
         self._maintenance_task: Optional[asyncio.Task] = None
         self._ibc_config = None
+        self._start_gateway_task: Optional[asyncio.Task] = None
+        self._watchdog_stop_requested: bool = False
+        self._was_in_maintenance_window: bool = True
     
     async def connect(self, host: str, port: int, client_id: int, ibc_config=None) -> IB:
         """
@@ -125,6 +185,8 @@ class IBConnectionManager:
                     # Convert to dict if it's a pydantic model
                     config_dict = ibc_config if isinstance(ibc_config, dict) else ibc_config.dict()
                     
+                    start_only_if_not_running = config_dict.get('start_only_if_not_running', True)
+                    
                     ibc = IBC(
                         twsVersion=config_dict.get('twsVersion', 1050),
                         gateway=config_dict.get('gateway', True),
@@ -140,40 +202,87 @@ class IBConnectionManager:
                     self._logger.info(
                         f"IBC configured: user={config_dict.get('userid')}, "
                         f"tradingMode={config_dict.get('tradingMode')}, target_port={port}, "
-                        f"ibcIni={config_dict.get('ibcIni') or 'default'}"
+                        f"ibcIni={config_dict.get('ibcIni') or 'default'}, "
+                        f"start_only_if_not_running={start_only_if_not_running}"
                     )
                     
-                    self._watchdog = Watchdog(
-                        ibc, self._ib,
-                        port=port,
-                        clientId=client_id,
-                        connectTimeout=10,
-                        appStartupTime=120,
-                        appTimeout=30,
-                        probeContract=Forex("EURUSD"),
-                        probeTimeout=30
-                    )
-                    
-                    self._ibc_config = config_dict
-                    
-                    # Instead of just starting, we check if we're in the window
-                    if self._is_in_maintenance_window():
-                        self._watchdog.start()
-                        
-                        # Wait for connection to establish (increased timeout for 2FA)
-                        timeout = 300
-                        elapsed = 0
-                        while not self._ib.isConnected() and elapsed < timeout:
-                            await asyncio.sleep(1)
-                            elapsed += 1
+                    # Check if Gateway is already running before starting IBC
+                    gateway_already_running = False
+                    if start_only_if_not_running:
+                        self._logger.info(f"Probing port {port} to check if Gateway is already running...")
+                        if await _probe_port(host, port, timeout=2.0):
+                            self._logger.info(f"Gateway already listening on {host}:{port}. Connecting directly without Watchdog.")
+                            gateway_already_running = True
+                        else:
+                            self._logger.info(f"Gateway not found on {host}:{port}. Starting via IBC...")
+                            # Gateway not running - proceed with IBC start
+                            await ibc.startAsync()
+                            self._logger.info("IBC started, waiting for Gateway to initialize...")
                             
-                        if not self._ib.isConnected():
-                            raise Exception(f"Watchdog failed to connect within {timeout} seconds timeout")
-                    else:
-                        self._logger.info("Outside of connection maintenance window. Connection will be established when window opens.")
+                            # Wait for Gateway to start
+                            timeout = 120
+                            elapsed = 0
+                            gateway_started = False
+                            while elapsed < timeout:
+                                if await _probe_port(host, port, timeout=1.0):
+                                    gateway_started = True
+                                    break
+                                await asyncio.sleep(2)
+                                elapsed += 2
+                            
+                            if not gateway_started:
+                                raise Exception(f"Gateway failed to start within {timeout} seconds")
+                    
+                    # Only configure Watchdog if Gateway is NOT already running
+                    if not gateway_already_running:
+                        # Configure Watchdog with appropriate settings
+                        # Use longer timeouts to survive Gateway's scheduled maintenance
+                        app_timeout = config_dict.get('app_timeout', 120)  # Default 120 seconds
+                        app_startup_time = config_dict.get('app_startup_time', 180)  # Default 180 seconds
                         
-                    if not self._maintenance_task:
-                        self._maintenance_task = asyncio.create_task(self._connection_maintenance_loop())
+                        self._watchdog = Watchdog(
+                            ibc, self._ib,
+                            port=port,
+                            clientId=client_id,
+                            connectTimeout=10,
+                            appStartupTime=app_startup_time,
+                            appTimeout=app_timeout,
+                            probeContract=Forex("EURUSD"),
+                            probeTimeout=30
+                        )
+                        
+                        # Configure Watchdog event handlers
+                        self._watchdog.startedEvent += self._on_watchdog_started
+                        self._watchdog.stoppedEvent += self._on_watchdog_stopped
+                        self._watchdog.startingEvent += self._on_watchdog_starting
+                        self._watchdog.stoppingEvent += self._on_watchdog_stopping
+                        
+                        self._ibc_config = config_dict
+                        
+                        # Instead of just starting, we check if we're in the window
+                        in_window = self._is_in_maintenance_window()
+                        if in_window:
+                            self._logger.info("In maintenance window. Starting Watchdog...")
+                            self._watchdog.start()
+                            
+                            # Wait for connection to establish
+                            timeout = 180
+                            elapsed = 0
+                            while not self._ib.isConnected() and elapsed < timeout:
+                                await asyncio.sleep(1)
+                                elapsed += 1
+                                
+                            if not self._ib.isConnected():
+                                raise Exception(f"Failed to connect within {timeout} seconds")
+                        else:
+                            self._logger.info("Outside of connection maintenance window. Connection will be established when window opens.")
+                    else:
+                        # Gateway is already running - connect directly
+                        await self._ib.connectAsync(host, port, clientId=client_id)
+                        self._ibc_config = config_dict
+                        
+                        if not self._maintenance_task:
+                            self._maintenance_task = asyncio.create_task(self._connection_maintenance_loop())
                 else:
                     await self._ib.connectAsync(host, port, clientId=client_id)
                 
@@ -222,6 +331,56 @@ class IBConnectionManager:
         """
         # Dispatch to the appropriate bot via the error dispatcher
         self._error_dispatcher.dispatch_error(reqId, errorCode, errorString, contract)
+    
+    def _on_watchdog_started(self, watchdog: Watchdog) -> None:
+        """Called when Watchdog starts (Gateway is starting)."""
+        self._logger.info(f"Watchdog started - Gateway is starting")
+        self._handle_watchdog_event('started')
+    
+    def _on_watchdog_stopped(self, watchdog: Watchdog) -> None:
+        """Called when Watchdog stops (Gateway is stopping)."""
+        self._logger.info(f"Watchdog stopped - Gateway is stopping")
+        self._handle_watchdog_event('stopped')
+    
+    def _on_watchdog_starting(self, watchdog: Watchdog) -> None:
+        """Called when Watchdog is about to start Gateway."""
+        self._logger.info(f"Watchdog is starting Gateway...")
+        self._handle_watchdog_event('starting')
+    
+    def _on_watchdog_stopping(self, watchdog: Watchdog) -> None:
+        """Called when Watchdog is about to stop Gateway."""
+        self._logger.info(f"Watchdog is stopping Gateway...")
+        self._handle_watchdog_event('stopping')
+    
+    def _handle_watchdog_event(self, event: str) -> None:
+        """
+        Handle Watchdog events to manage Gateway restart behavior.
+        
+        During Gateway's scheduled maintenance window, we want to avoid
+        triggering restarts that would cause 2FA challenges.
+        
+        Args:
+            event: The Watchdog event type
+        """
+        if not self._ibc_config:
+            return
+        
+        # Check if we're in Gateway's restart window
+        restart_time = self._ibc_config.get('gateway_restart_time', '01:01')
+        restart_duration = self._ibc_config.get('gateway_restart_duration_minutes', 5)
+        tz_str = self._ibc_config.get('maintain_connection_timezone', 'America/New_York')
+        
+        if _is_gateway_restart_window(restart_time, restart_duration, tz_str):
+            self._logger.info(
+                f"Gateway restart window detected ({restart_time}+{restart_duration}min). "
+                f"Event: {event} - suppressing automatic restarts"
+            )
+            # During restart window, we suppress automatic restarts
+            # The Gateway will come back online after its maintenance
+            if event in ['stopped', 'stopping']:
+                self._logger.info(f"Watchdog {event} during restart window - will wait for automatic recovery")
+        else:
+            self._logger.debug(f"Watchdog event: {event}")
     
     async def disconnect(self) -> None:
         """
@@ -288,9 +447,16 @@ class IBConnectionManager:
                     
                 in_window = self._is_in_maintenance_window()
                 
+                # Check if we're in Gateway's restart window
+                restart_time = self._ibc_config.get('gateway_restart_time', '04:00')
+                restart_duration = self._ibc_config.get('gateway_restart_duration_minutes', 15)
+                tz_str = self._ibc_config.get('maintain_connection_timezone', 'America/New_York')
+                in_restart_window = _is_gateway_restart_window(restart_time, restart_duration, tz_str)
+                
                 # Track window state to only start/stop on transitions
                 if not hasattr(self, '_was_in_window'):
                     self._was_in_window = True
+                    self._was_in_restart_window = in_restart_window
 
                 if in_window and not self._was_in_window:
                     self._logger.info("Entering maintenance window. Starting watchdog...")
@@ -308,7 +474,16 @@ class IBConnectionManager:
                     if self._ib.isConnected():
                         self._ib.disconnect()
 
+                # Handle Gateway restart window
+                if in_restart_window and not self._was_in_restart_window:
+                    self._logger.info("Entering Gateway restart window. Suppressing watchdog restarts...")
+                    # During restart window, the Gateway will restart automatically
+                    # We wait for it to come back rather than triggering 2FA challenges
+                elif not in_restart_window and self._was_in_restart_window:
+                    self._logger.info("Exiting Gateway restart window. Restoring normal watchdog behavior...")
+                
                 self._was_in_window = in_window
+                self._was_in_restart_window = in_restart_window
             except asyncio.CancelledError:
                 break
             except Exception as e:

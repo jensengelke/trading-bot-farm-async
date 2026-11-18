@@ -90,6 +90,18 @@ class IbcConfig(BaseModel):
         default="America/New_York",
         description="Timezone for connection maintenance times"
     )
+    start_only_if_not_running: bool = Field(
+        default=True,
+        description="If True, only start IBC if Gateway is not already running on the target port"
+    )
+    gateway_restart_time: str = Field(
+        default="04:00",
+        description="Time of day when IB Gateway typically restarts (HH:MM) in the maintenance timezone"
+    )
+    gateway_restart_duration_minutes: int = Field(
+        default=15,
+        description="Duration of Gateway restart window in minutes"
+    )
 
     @model_validator(mode="before")
     @classmethod

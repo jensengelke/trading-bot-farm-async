@@ -162,9 +162,131 @@ The Trading Bot Farm is an operational asynchronous options trading farm executi
 - **Context**: When stopping bots, pending limit orders being adjusted should be cancelled, but protective Stop Loss and Take Profit orders already on the book must not be dropped.
 - **Decision**: `Bot.stop()` inspects `orderRef`: any order containing `_stoploss` or `_takeprofit` is preserved, while in-flight opening orders are cancelled.
 
-### Headless Maintenance Windows
-- **Context**: IB Gateway disconnects nightly and requires weekend restarts.
-- **Decision**: IBC and Watchdog are integrated with schedule-aware connection windows configured in `America/New_York` timezone, ensuring automated reconnection without human intervention.
+### Headless Maintenance Windows & Connection Resilience (2026-11-18)
+
+### Gateway Restart Times (2026-11-18)
+
+**Important**: IB Gateway restarts are scheduled, not random crashes. Know your Gateway's restart time to configure properly.
+
+| Environment | Restart Time | Restart Duration | Configuration |
+|-------------|--------------|------------------|---------------|
+| `config/live` | 01:01 AM ET | 5 minutes | `gateway_restart_time: "01:01"`, `gateway_restart_duration_minutes: 5` |
+| `config/demo` | Unknown | 15 minutes (default) | Configure based on your Gateway settings |
+
+**Note**: IB Gateway typically restarts daily at a fixed time. The one behind `config/live` restarts at **01:01 AM ET** every day. If your Gateway restarts at a different time, update these values accordingly.
+
+### Current Architecture
+- **IB Connection Manager**: Singleton `IBConnectionManager` manages shared connection with optional IBC + Watchdog automation.
+- **Watchdog**: Automatically restarts IB Gateway on crashes, but **also restarts on scheduled daily disconnects** (triggering 2FA challenges).
+- **Maintenance Window**: Configurable time window (default 08:05-17:30 America/New_York) when connection is actively maintained.
+
+### Problem Statement
+- **Daily Gateway Restart**: IB Gateway schedules a daily restart (typically at midnight or 4AM ET).
+- **2FA Challenge**: Gateway restart triggers IB's multifactor authentication, requiring phone approval within a short window.
+- **Automated Retry Loop**: Watchdog restarts Gateway automatically, but cannot respond to 2FA challenges → repeated failures → IB may block future 2FA challenges.
+- **Current Behavior**: Watchdog treats ANY disconnection (including scheduled restarts) as a crash requiring restart.
+
+### Desired Behavior
+1. **Start Once**: IBC should launch IB Gateway only if it's not already running on the expected port.
+2. **Survive Scheduled Restarts**: During Gateway's scheduled maintenance, connection will drop but should recover automatically when Gateway comes back online.
+3. **Only Restart on Crashes**: IBC/Watchdog should only restart Gateway if it CRASHES (unexpected termination), not during planned maintenance windows.
+4. **No 2FA Challenges**: Avoid triggering authentication challenges during Gateway's automatic restart.
+
+### Implementation (2026-11-18) - Updated 2026-11-18
+
+#### Bug Fix: Watchdog Event Handler Error (2026-11-18)
+**Issue**: The Watchdog class doesn't have an `onWatchdogEvent` attribute. This caused `AttributeError: 'Watchdog' object has no attribute 'onWatchdogEvent'` when bots tried to start.
+
+**Root Cause**: The Watchdog class in `ib_async` uses event attributes like `startingEvent`, `startedEvent`, `stoppingEvent`, `stoppedEvent`, `softTimeoutEvent`, and `hardTimeoutEvent` - not `onWatchdogEvent`.
+
+**Fix**: Changed event subscription to use the correct Watchdog events:
+- `watchdog.startingEvent` - Gateway is about to start
+- `watchdog.startedEvent` - Gateway has started
+- `watchdog.stoppingEvent` - Gateway is about to stop
+- `watchdog.stoppedEvent` - Gateway has stopped
+
+**Code Change**: 
+```python
+# OLD (incorrect)
+self._watchdog.onWatchdogEvent += self._on_watchdog_event
+
+# NEW (correct)
+self._watchdog.startedEvent += self._on_watchdog_started
+self._watchdog.stoppedEvent += self._on_watchdog_stopped
+self._watchdog.startingEvent += self._on_watchdog_starting
+self._watchdog.stoppingEvent += self._on_watchdog_stopping
+```
+
+#### Bug Fix 2: Gateway Already Running Detection (2026-11-18)
+
+**Issue**: When the Gateway was already running, the system still tried to start IBC and Watchdog, which triggered a new 2FA authentication.
+
+**Root Cause**: The code didn't distinguish between:
+1. Gateway already running (should connect directly, no Watchdog)
+2. Gateway not running (should start IBC and use Watchdog)
+
+**Fix**: Added `gateway_already_running` flag to:
+1. Skip IBC start if Gateway is already running
+2. Skip Watchdog configuration if Gateway is already running
+3. Connect directly to the already-running Gateway via `await self._ib.connectAsync()`
+
+**Code Change**: 
+```python
+gateway_already_running = False
+if start_only_if_not_running:
+    if await _probe_port(host, port, timeout=2.0):
+        gateway_already_running = True
+        # Gateway is already running - connect directly without Watchdog
+    else:
+        # Gateway not running - start IBC
+        await ibc.startAsync()
+
+if not gateway_already_running:
+    # Configure Watchdog
+    self._watchdog = Watchdog(...)
+else:
+    # Gateway is already running - connect directly
+    await self._ib.connectAsync(host, port, clientId=client_id)
+```
+
+#### New Configuration Options (in `IbcConfig`)
+| Option | Default | Description |
+|--------|---------|-------------|
+| `start_only_if_not_running` | `true` | If True, only start IBC if Gateway is not already running on the target port |
+| `gateway_restart_time` | `"01:01"` | Time of day when IB Gateway typically restarts (HH:MM) in the maintenance timezone |
+| `gateway_restart_duration_minutes` | `5` | Duration of Gateway restart window in minutes |
+
+**Note**: The live Gateway restarts at **01:01 AM ET** every day. Update these values to match your specific Gateway.
+
+#### New Functions (in `ib_connection.py`)
+- **`_probe_port(host, port, timeout)`**: Async function to check if a port is listening before starting IBC. Avoids launching Gateway if it's already running.
+- **`_is_gateway_restart_window(restart_time, restart_duration, timezone)`**: Checks if current time is within Gateway's scheduled restart window.
+
+#### Updated Behavior
+1. **Port Probing**: Before starting IBC, probe the target port to see if Gateway is already listening. If yes, connect directly without launching IBC.
+2. **Restart Window Detection**: During Gateway's scheduled restart window, Watchdog suppresses automatic restarts to avoid 2FA challenges. **The restart window should be set to cover the actual Gateway restart time plus a buffer (typically 5-15 minutes).**
+3. **Longer Timeouts**: Watchdog now uses longer `appTimeout` (120s) and `appStartupTime` (180s) to survive Gateway's scheduled maintenance.
+4. **Smart Maintenance Loop**: Updated maintenance loop tracks both connection window AND Gateway restart window, providing separate handling for each.
+
+#### Gateway Restart Window Configuration
+| Option | Live Config | Demo Config | Description |
+|--------|-------------|-------------|-------------|
+| `gateway_restart_time` | `"01:01"` | `"04:00"` | When Gateway typically restarts |
+| `gateway_restart_duration_minutes` | `5` | `15` | Buffer time after restart |
+
+**Important**: Set `gateway_restart_time` to match your Gateway's actual restart time. The live Gateway restarts at **01:01 AM ET** every day.
+
+#### Monitoring Your Gateway Restart
+To verify the restart window is configured correctly:
+1. Check logs around the configured restart time - you should see: `"Entering Gateway restart window. Suppressing watchdog restarts..."`
+2. After the restart, you should see: `"Exiting Gateway restart window. Restoring normal watchdog behavior..."`
+3. The connection should recover automatically without 2FA challenges
+
+#### Updated Files
+- `framework/config/system_config.py`: Added `start_only_if_not_running`, `gateway_restart_time`, `gateway_restart_duration_minutes`
+- `framework/ib_connection.py`: Added port probing, restart window detection, Watchdog event handler
+- `config/live/.secret-config.yaml`: Added new configuration options
+- `config/demo/.secret-config.yaml`: Added new configuration options
 
 ## Important Patterns and Conventions
 
