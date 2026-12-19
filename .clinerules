@@ -44,7 +44,7 @@ The schema is versioned (`SCHEMA_VERSION` in `framework/db_schema.py`, stored in
 
 ## 5. Tests and checks
 
-- Run `python -m pytest tests -q` from the repo root (`pip install -r requirements.txt pytest`; no pytest plugins needed). Expected today: 123 passed, 2 skipped (they need a Windows IBC ini file). `python -m unittest discover -s tests` also works (125 tests).
+- Run `python -m pytest tests -q` from the repo root (`pip install -r requirements.txt pytest`; no pytest plugins needed). Expected today: 129 passed. `python -m unittest discover -s tests` also works (129 tests).
 - Add or update tests for behaviour you change. Tests must not need a live IB Gateway.
 - Run from the repository root: logs go to `logs/<instance>/` and databases to `data/`, both relative to the working directory.
 - Do not run `trading_bot_farm.py` against a live instance unless the user asks. It can place real orders.

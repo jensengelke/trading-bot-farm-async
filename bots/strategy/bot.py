@@ -110,8 +110,7 @@ class Bot(BotBase):
         
         # Get shared IB connection
         try:
-            ibc_config = self.system_config.get("ibc")
-            self.ib = await self.ib_connection_manager.connect(host, port, client_id, ibc_config)
+            self.ib = await self.ib_connection_manager.connect(host, port, client_id)
             self.logger.info("Using shared IB connection")
             # Start persisting orders/fills right away so executions of GTC bracket orders
             # placed before a restart are recorded too

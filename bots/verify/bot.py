@@ -426,8 +426,7 @@ class Bot(BotBase):
         self.logger.info("Getting shared IB connection")
         
         try:
-            ibc_config = self.system_config.get("ibc")
-            self.ib = await self.ib_connection_manager.connect(host, port, client_id, ibc_config)
+            self.ib = await self.ib_connection_manager.connect(host, port, client_id)
             self.logger.info("Using shared IB connection")
         except Exception as e:
             self.logger.error(f"Failed to get IB connection: {e}", exc_info=True)

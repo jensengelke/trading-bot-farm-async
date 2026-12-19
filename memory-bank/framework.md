@@ -25,17 +25,17 @@ Design choices: asyncio throughout (one thread, many timers and subscriptions, `
 1. `trading_bot_farm.py` parses `--config <dir>`, sets up logging (`LoggingConfig`, instance name = directory name), builds `SystemConfig` and `BotManager`, installs `signal.signal` handlers for SIGINT/SIGTERM that set an `asyncio.Event`, and waits with `asyncio.wait([run_task, shutdown_task], FIRST_COMPLETED)`. A `finally` block always calls `BotManager.stop_all_bots()` and shuts logging down.
 2. `BotManager.discover_bots()` lists `*.yaml` in the instance directory (except `config.yaml` and `.secret-config.yaml`); `load_bot_class(type)` imports `bots.<type>.bot.Bot`.
 3. `instantiate_bot` builds `Bot(bot_id, bot_config, system_config, ib_connection_manager)`. `BotBase.__init__` registers the bot's `_on_ib_error` with the `ErrorDispatcher`; the bot validates its own Pydantic model into `self.validated_config`. `start_bot` runs `bot.start()` as an asyncio task. A bot that fails to start is logged and skipped; the others continue.
-4. In `start()` a bot calls `await self.ib_connection_manager.connect(host, port, client_id, ibc_config)` (values from `self.system_config.get("connection.host")`, `...port`, `...client_id`, `get("ibc")`). The first caller creates the connection, later callers get the same `IB`. `get_ib_connection_manager()` returns the process-wide singleton.
-5. Shutdown (`stop_all_bots`): for each bot `stop_bot` calls `bot.stop()`, cancels and awaits its task, then `bot.cleanup()` (clears its `RequestTracker` entries and unregisters its error handler). A bot must not disconnect the shared `IB`; its `stop()` cancels only unprotected orders, so `takeprofit` and `stoploss` orders stay at the broker. Finally `IBConnectionManager.disconnect()` closes the shared socket (and stops the Watchdog if there is one).
+4. In `start()` a bot calls `await self.ib_connection_manager.connect(host, port, client_id)` (values from `self.system_config.get("connection.host")`, `...port`, `...client_id`). The first caller creates the connection, later callers get the same `IB`. `get_ib_connection_manager()` returns the process-wide singleton.
+5. Shutdown (`stop_all_bots`): for each bot `stop_bot` calls `bot.stop()`, cancels and awaits its task, then `bot.cleanup()` (clears its `RequestTracker` entries and unregisters its error handler). A bot must not disconnect the shared `IB`; its `stop()` cancels only unprotected orders, so `takeprofit` and `stoploss` orders stay at the broker. Finally `IBConnectionManager.disconnect()` closes the shared socket.
 
 ## Components
 
 | Component | File | Responsibility |
 |---|---|---|
-| `SystemConfig` | `config/system_config.py` | Deep-merge `config.yaml` + `.secret-config.yaml`; Pydantic `ConfigModel` (`ConnectionConfig`, `FlexConfig`, `DatabaseConfig`, `IbcConfig`, telegram connections); dotted `get("a.b.c")`; resolves `ibcIni` and `twsSettingsPath` relative to the instance directory |
+| `SystemConfig` | `config/system_config.py` | Deep-merge `config.yaml` + `.secret-config.yaml`; Pydantic `ConfigModel` (`ConnectionConfig`, `FlexConfig`, `DatabaseConfig`, telegram connections); dotted `get("a.b.c")` |
 | `BotManager` | `bot_manager.py` | Discovery, instantiation, start/stop, run loop |
 | `BotBase` | `bot_base.py` | Abstract `start`/`stop`, `cleanup`, `order_service` property (lazy, per database), `track_request`, `_on_ib_error` hook |
-| `IBConnectionManager` | `ib_connection.py` | One `IB` for all bots (lock-protected `connect`), optional IBC + `Watchdog`, port probe, maintenance loop, error dispatch registration |
+| `IBConnectionManager` | `ib_connection.py` | One `IB` for all bots (lock-protected `connect`), error dispatch registration |
 | `RequestTracker` / `ErrorDispatcher` | `request_tracker.py` | reqId to bot mapping; IB `errorEvent` goes only to the owning bot. Bots must not subscribe to `ib.errorEvent` themselves. See [`docs/request_tracking.md`](../docs/request_tracking.md) |
 | Logging | `logging_config.py`, `decorators.py` | Three log tiers per name, rotation to `backup-<ts>/`, `@trace_all_methods` |
 | `PositionManager` | `position_manager.py` | SQLite access: `create_position`, `update_position`, `get_position`, `get_position_by_order_ref`, `get_open_positions`, `get_active_position_count`, `get_position_legs`, latches (`consume_entry_latch`, `is_entry_latched`), bot versions, orders, fills, order events. `VirtualPosition` also carries `exit_conditions` and `initial_greeks` in memory only (not persisted), and compatibility accessors (`legs_data`, `expiration`, `opening_fill_price`) over the v4 columns |
@@ -64,16 +64,9 @@ Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 
 ## Connection handling (as implemented)
 
-- `ibc.enabled: false` (or no `ibc` section): plain `connectAsync(host, port, clientId)`. Nothing reconnects if the socket drops.
-- `ibc.enabled: true`:
-  - If `start_only_if_not_running` and the port answers, connect directly and run only the maintenance loop. No Watchdog is created in that case.
-  - Otherwise start IBC, wait up to 120 s for the port, create a `Watchdog` (`appStartupTime` 180, `appTimeout` 120, `probeContract` EURUSD, `probeTimeout` 30) and start it inside the maintenance window (default Mon to Fri 08:00 to 17:00 America/New_York).
-- Restart-window logic (`gateway_restart_time`, `gateway_restart_duration_minutes`) **only logs**. It does not suppress or delay Watchdog restarts, in spite of the log text "Suppressing watchdog restarts".
-- Defaults differ between `_handle_watchdog_event` (`01:01`, 5 min) and `_connection_maintenance_loop` (`04:00`, 15 min); the pydantic defaults in `IbcConfig` are the same as the second.
-- Only the `telegram` bot reacts to `disconnectedEvent` (notification). Other bots and `OrderService` do not resubscribe or resync after a reconnect.
-- Windows specifics: `_patch_ibc_for_windows` replaces `IBC.startAsync` to add `/TwsSettingsPath:`, and to use `StartIBC.bat`. Paths are converted by `_native_path`.
-- **Likely cause of the daily 2FA (not yet confirmed in logs).** When the farm itself started IBC and Gateway restarts itself, the API socket drops, `Watchdog` treats it as a failure and calls `IBC.terminateAsync()`, which kills IBC's start script (and with it the loop that would relaunch Gateway without authentication), then cold-starts IBC. Analysis: [`docs/todo.md`](../docs/todo.md) item 1.
-- **Planned:** the farm will stop launching IBC and Gateway altogether, and get a reconnect loop. Gateway restart handling and connection monitoring are folded into that task. Do not invest in the current Watchdog logic.
+- The farm connects directly via `connectAsync(host, port, clientId)`.
+- Gateway and IBC lifecycle is managed externally (rootless Podman containers, see [`docs/linux-containers.md`](../docs/linux-containers.md)). The farm does not start or stop Gateway.
+- Only the `telegram` bot reacts to `disconnectedEvent` (notification). Reconnect loop and state re-attach are open tasks in [`docs/todo.md`](../docs/todo.md) item 1.
 
 ## Known gaps
 

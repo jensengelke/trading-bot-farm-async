@@ -4,10 +4,7 @@
 ### prereqs
 1. Python 3.12 (the test suite also passes on 3.14)
 1. No separate IB API (`twsapi` / `ibapi`) installation is needed. `ib_async` implements the IB wire protocol itself.
-1. An IB Gateway or TWS to connect to. Today it runs on the same Windows machine; running on Linux is planned (see `docs/todo.md`).
-
-### Optional: IBC
-https://github.com/IbcAlpha/IBC extracted to c:/ibc (the IBC repository was archived in September 2026)
+1. An IB Gateway or TWS to connect to (on Linux, running in a rootless Podman container; see `docs/linux-containers.md`).
 
 ### Create a virtual environment
 ```bash

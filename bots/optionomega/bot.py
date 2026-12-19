@@ -53,9 +53,8 @@ class Bot(BotBase):
         host = self.system_config.get("connection.host")
         port = self.system_config.get("connection.port")
         client_id = self.system_config.get("connection.client_id")
-        ibc_config = self.system_config.get("ibc")
 
-        self.ib = await self.ib_connection_manager.connect(host, port, client_id, ibc_config)
+        self.ib = await self.ib_connection_manager.connect(host, port, client_id)
         self.order_service.attach(self.ib)
         self.order_service.add_protection_rejected_listener(self._on_protection_rejected)
 

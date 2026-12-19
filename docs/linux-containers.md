@@ -265,7 +265,7 @@ Do not edit those files by hand: Gateway rewrites them on exit and on its own sc
 
 ## Open points
 
-- **Farm side:** the farm must not start or stop Gateway any more (`ibc.enabled: false` in each `.secret-config.yaml`) and must reconnect after Gateway restarts. That is [`todo.md`](todo.md) item 1 and is **not implemented**; today nothing reconnects.
+- **Farm side:** the farm no longer starts or stops Gateway (IBC/Watchdog start and stop code and config removed). Gateway runs in Podman containers. Reconnecting after Gateway restarts is [`todo.md`](todo.md) item 1 and is **not yet implemented**; today nothing reconnects.
 - **Farm under systemd:** [`todo.md`](todo.md) item 2, ordering `After=ib-gateway-live.service`. The Gateway being "started" does not mean it is logged in; the farm needs its reconnect loop.
 - **Restart time:** `AUTO_RESTART_TIME` in the units is `07:01 AM` in `America/New_York`, copied from `gateway_restart_time` in the existing secret configs. Check it against your Gateway's "Lock and Exit" setting.
 - **Health check side effect:** a container restart is a cold start of Gateway, but IBC reads the `autorestart` file from the mounted settings directory, so a restart inside the same IB session should not need 2FA. Untested.

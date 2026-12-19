@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Any, Dict, Optional
 import yaml
-from pydantic import BaseModel, Field, model_validator, field_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 
 
 class TelegramConnectionConfig(BaseModel):
@@ -58,73 +58,14 @@ class DatabaseConfig(BaseModel):
     path: str = Field(..., description="Path to SQLite database file (relative or absolute)")
 
 
-class IbcConfig(BaseModel):
-    """IBC configuration for Watchdog and Gateway automatic restart."""
-    enabled: bool = Field(default=False, description="Whether IBC and Watchdog are enabled")
-    twsVersion: int = Field(default=985, description="TWS/Gateway version")
-    gateway: bool = Field(default=True, description="True for Gateway, False for TWS")
-    tradingMode: str = Field(default='paper', description="'paper' or 'live'")
-    userid: str = Field(default="", description="IB username")
-    password: str = Field(default="", description="IB password")
-    twsPath: Optional[str] = Field(default=None, description="Path to TWS installation directory")
-    twsSettingsPath: Optional[str] = Field(default=None, description="Path to TWS settings directory")
-    ibcPath: Optional[str] = Field(default=None, description="Path to IBC installation directory")
-    ibcIni: Optional[str] = Field(default=None, description="Path to IBC config file")
-    javaPath: Optional[str] = Field(
-        default=None,
-        description="Path to Java installation directory or executable"
-    )
-    trading_days: list[str] = Field(
-        default=["Mon", "Tue", "Wed", "Thu", "Fri"],
-        description="Days of the week to maintain connection"
-    )
-    maintain_connection_from: str = Field(
-        default="08:00",
-        description="Time to start maintaining connection (HH:MM)"
-    )
-    maintain_connection_until: str = Field(
-        default="17:00",
-        description="Time to stop maintaining connection (HH:MM)"
-    )
-    maintain_connection_timezone: str = Field(
-        default="America/New_York",
-        description="Timezone for connection maintenance times"
-    )
-    start_only_if_not_running: bool = Field(
-        default=True,
-        description="If True, only start IBC if Gateway is not already running on the target port"
-    )
-    gateway_restart_time: str = Field(
-        default="04:00",
-        description="Time of day when IB Gateway typically restarts (HH:MM) in the maintenance timezone"
-    )
-    gateway_restart_duration_minutes: int = Field(
-        default=15,
-        description="Duration of Gateway restart window in minutes"
-    )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _normalize_java_path(cls, data: Any) -> Any:
-        if isinstance(data, dict):
-            if data.get("javaPath") is None:
-                for alias in ("JAVA_PATH", "java_path"):
-                    if alias in data and data[alias] is not None:
-                        data["javaPath"] = data[alias]
-                        break
-        return data
-
-
 class ConfigModel(BaseModel):
     """Pydantic model for validating merged configuration."""
+    model_config = ConfigDict(extra="forbid")
+
     connection: ConnectionConfig
     flex: FlexConfig
     database: DatabaseConfig
-    ibc: Optional[IbcConfig] = Field(default_factory=IbcConfig)
     telegram: Optional[TelegramSystemConfig] = Field(default=None)
-    
-    class Config:
-        extra = "forbid"
 
 
 class SystemConfig:
@@ -162,26 +103,6 @@ class SystemConfig:
         
         # Validate using pydantic
         self._validated_config = ConfigModel(**self._merged_config)
-
-        # Ensure javaPath / JAVA_PATH aliases and ibcIni are properly resolved in merged_config
-        if self._validated_config.ibc:
-            ibc_dict = self._merged_config.setdefault("ibc", {})
-            if self._validated_config.ibc.javaPath:
-                ibc_dict.setdefault("javaPath", self._validated_config.ibc.javaPath)
-                ibc_dict.setdefault("JAVA_PATH", self._validated_config.ibc.javaPath)
-
-            # Resolve relative ibcIni or auto-detect local ibc_config.ini in config directory
-            if self._validated_config.ibc.ibcIni:
-                ini_path = Path(self._validated_config.ibc.ibcIni)
-                if not ini_path.is_absolute():
-                    ini_path = (self._config_dir / ini_path).resolve()
-                    self._validated_config.ibc.ibcIni = str(ini_path)
-                    ibc_dict["ibcIni"] = str(ini_path)
-            else:
-                local_ini = self._config_dir / "ibc_config.ini"
-                if local_ini.exists():
-                    self._validated_config.ibc.ibcIni = str(local_ini.resolve())
-                    ibc_dict["ibcIni"] = str(local_ini.resolve())
     
     def _load_yaml_file(self, filename: str) -> Optional[Dict[str, Any]]:
         """

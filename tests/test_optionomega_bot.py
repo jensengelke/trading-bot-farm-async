@@ -24,7 +24,6 @@ class TestOptionOmegaBotLifecycle(unittest.IsolatedAsyncioTestCase):
             "connection.host": "127.0.0.1",
             "connection.port": 7497,
             "connection.client_id": 1,
-            "ibc": None,
             "database.path": ":memory:",
         }.get(k, default)
 

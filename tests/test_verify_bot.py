@@ -67,7 +67,6 @@ class TestVerifyBotLogic(unittest.IsolatedAsyncioTestCase):
             "connection.host": "127.0.0.1",
             "connection.port": 7496,
             "connection.client_id": 1,
-            "ibc": None,
         }.get(k)
         self.mock_conn_mgr = MagicMock()
         self.mock_ib = MagicMock()

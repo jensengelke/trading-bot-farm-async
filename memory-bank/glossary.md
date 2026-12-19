@@ -11,11 +11,9 @@
 | **Bot config** | `config/<instance>/<bot id>.yaml`. Every `*.yaml` except `config.yaml` and `.secret-config.yaml` is a bot. Rename a file to something else (for example `.bak`) to disable a bot. |
 | **live / live-read** | The two instances in use. `live` trades (port 4001); `live-read` only observes (port 4002, separate IB user). |
 | **IB Gateway / TWS** | Interactive Brokers' headless / full desktop API server. The farm connects to it by socket. |
-| **IBC** | "IB Controller": automates Gateway login and dialogs. Its repository was archived in September 2026. |
-| **Watchdog** | `ib_async.Watchdog`: starts Gateway through IBC, and on any disconnect kills and restarts it. Its restart of IBC causes the daily 2FA; to be removed (see backlog). |
+| **IBC** | "IB Controller": automates Gateway login and dialogs inside the Gateway container. Its repository was archived in September 2026. |
+| **Watchdog** | `ib_async.Watchdog`: legacy farm-side component that started/killed Gateway; removed from the farm (Gateway now runs standalone in containers). |
 | **2FA / MFA** | IB's second factor at login (phone approval). IB forces a full re-authentication weekly (Sunday around 01:00 ET); a nightly auto-restart should not require it. |
-| **Maintenance window** | `ibc.maintain_connection_from/until` on `trading_days`: when the farm keeps the connection up. |
-| **Restart window** | `ibc.gateway_restart_time` plus `gateway_restart_duration_minutes`: when Gateway is expected to restart by itself. |
 | **client_id** | IB API client id. One shared connection per instance, so one client id. |
 | **Shared connection** | The single `IB` object from `IBConnectionManager`, used by all bots of an instance. |
 | **reqId** | IB request id. `RequestTracker` maps it to a bot so errors go to the right log. |
