@@ -1,0 +1,272 @@
+# Linux with containers: IB Gateway under Podman
+
+Status: **verified up to the login screen only.** The image pulls and starts under rootless Podman 6.1.2, IBC types the login, and Quadlet units generate correctly. Nothing was tested with a real IB login, so weekly MFA, the daily auto-restart and recovery are **not yet confirmed**. Backlog: [`todo.md`](todo.md) items 1 and 2.
+
+## Decision
+
+| Question | Answer |
+|---|---|
+| Gateway + farm in one container? | **No.** One Gateway container per instance, the farm runs as a normal systemd service on the host and connects to `127.0.0.1:<port>`. The Gateway needs Java, Xvfb and the 2FA lifecycle; the farm needs Python, `logs/`, `data/` and frequent code updates. Separate lifecycles let you restart a sick Gateway without touching the farm, and the other way round. |
+| Is IBC needed? | **Yes.** IB Gateway has no unattended login. IBC types user and password, answers dialogs (existing session, disclaimers, 2FA timeout), and its start script `ibcstart.sh` implements the autorestart that avoids daily 2FA (see [`todo.md`](todo.md) item 1). The container's own start script is only a wrapper that starts Xvfb, IBC and a port relay. |
+| Which image? | [`gnzsnz/ib-gateway-docker`](https://github.com/gnzsnz/ib-gateway-docker), pinned to `ghcr.io/gnzsnz/ib-gateway:10.50.1l` (IB Gateway 10.50.1l stable, IBC 3.24.2). Own Dockerfile later if you need the newest Gateway: gnzsnz's [`stable/Dockerfile`](https://github.com/gnzsnz/ib-gateway-docker/blob/master/stable/Dockerfile) is about 100 lines and is the template. |
+| Why not build now? | Your `ibgateway-stable-standalone-linux-x64.sh` URL has no version in it, so a rebuild silently changes Gateway. gnzsnz pins a version and checks a sha256. The installer URL works without any cookies or headers (`curl -O <url>`, 366 MB, checked 2026-12-19). |
+
+**Risk to track:** the gnzsnz README says the image moves from IBC (archived 2026-09-01) to [`gnzsnz/ibcontroller`](https://github.com/gnzsnz/ibcontroller) on `master`, not before **2027-01-10**, and that this breaks compose and env files. Pin an exact tag (the units do). ibcontroller is young (created 2026-09, v0.2.1, 6 stars), so staying on the pinned IBC tag until it matures is reasonable.
+
+## Your goals
+
+| Goal | How it is met | Verified |
+|---|---|---|
+| 1. Licence OK for private use | IBC is GPLv3, gnzsnz scripts MIT, IB Gateway is IB's proprietary software under your IB account terms. Private use is the normal case. The image downloads IB's installer from gnzsnz's GitHub release mirror (sha256-checked). Not legal advice. | n/a |
+| 2. MFA once a week | IBC `AutoRestartTime` + settings volume: Gateway restarts daily and reuses the stored session (autorestart file in `tws_settings`). Needs `TWOFA_TIMEOUT_ACTION=restart`. | Env wiring only. The `autorestart` mechanism is read from `ibcstart.sh`; not run against IB. |
+| 3. Watch and restart | Podman health check on the API port (`HealthOnFailure=kill`) plus systemd `Restart=always`. | Yes: container reached `unhealthy` and was killed after 3 failures in a test with dummy credentials. The probe succeeds on a listening port and fails on a closed one. |
+| 4. Mount settings and logs | `~/ib-gateway/<instance>/settings` is mounted at `/home/ibgateway/tws_settings` (jts.ini, autorestart file, `launcher.log`). | Yes, with `UserNS=keep-id:uid=1000,gid=1000`. Without it: `jts.ini: Permission denied`. |
+| 5. Several instances | One unit per instance: own container name, host port, settings directory, env file and secret. | Both units generate; two simultaneous Gateways not run. |
+| 6. Python to Gateway | Container port 4003 (socat) to Gateway 4001, published as `127.0.0.1:4001` (live) and `127.0.0.1:4002` (live-read). `config/*/config.yaml` stays unchanged. | Port mapping from the generated command only. |
+
+## Files
+
+- [`deploy/quadlet/ib-gateway-live.container`](../deploy/quadlet/ib-gateway-live.container) and [`ib-gateway-live-read.container`](../deploy/quadlet/ib-gateway-live-read.container) (separate IB user, `READ_ONLY_API=yes`): one Quadlet unit per instance.
+- [`deploy/quadlet/live.env.example`](../deploy/quadlet/live.env.example): template for the per-instance env file (user id only).
+- [`deploy/start-gateways.sh`](../deploy/start-gateways.sh): starts the Gateways **one at a time**, waits until each is logged in before starting the next (one phone receives all 2FA prompts, the last prompt wins).
+- [`deploy/check-gateways.py`](../deploy/check-gateways.py): connects from the host with `ib_async` (read-only, client id 99) and reports per instance.
+
+Secrets live only in Podman secrets (password) and in `~/.config/ib-gateway/*.env` (user id, mode 600), never in the repository. Type them yourself; do not paste them into a chat or an AI agent's terminal.
+
+## Setup, step by step
+
+Run every command from the repository root unless it says otherwise.
+
+### Step 0: prerequisites
+
+```bash
+podman --version                 # 4.4 or newer is needed for Quadlet; tested with 6.1.2
+id -u                            # must print 1000 (see "uid" below)
+loginctl show-user $USER -p Linger   # must print Linger=yes, otherwise: sudo loginctl enable-linger $USER
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # for deploy/check-gateways.py
+```
+
+**uid:** the image runs as uid/gid 1000. `UserNS=keep-id:uid=1000,gid=1000` in the units maps your host uid 1000 to it so the bind-mounted settings directory is writable. If `id -u` is not 1000, use `UserNS=auto` and `podman unshare chown 1000:1000 ~/ib-gateway/*/settings` instead.
+
+### Step 1: pull the image
+
+```bash
+podman pull ghcr.io/gnzsnz/ib-gateway:10.50.1l
+```
+
+The tag is pinned on purpose (see "Risk to track" above). About 1.1 GB.
+
+### Step 2: install the units and directories
+
+```bash
+mkdir -p ~/ib-gateway/live/settings ~/ib-gateway/live-read/settings \
+         ~/.config/ib-gateway ~/.config/containers/systemd
+cp deploy/quadlet/*.container ~/.config/containers/systemd/
+systemctl --user daemon-reload
+systemctl --user list-unit-files 'ib-gateway-*'      # both must be listed as "generated"
+```
+
+What these commands do:
+
+- `cp` puts the two Quadlet files where Podman's systemd generator looks for them.
+- `systemctl --user daemon-reload` makes systemd re-run that generator, which turns each `.container` file into a service unit (`ib-gateway-live.service`, `ib-gateway-live-read.service`). **It starts nothing.** Run it again after every edit of an installed `.container` file.
+- `systemctl --user list-unit-files` only lists the generated units. `generated` means "exists, not started, not enabled".
+
+**No autostart at boot:** the unit files have no `[Install]` section, so nothing is wired into `default.target` and neither Gateway starts at boot or at login. Only `deploy/start-gateways.sh` (or `systemctl --user start ib-gateway-<instance>`) starts one. Check it: `ls /run/user/$(id -u)/systemd/generator/default.target.wants/` must not list `ib-gateway-*`. Note that `Restart=always` is still set: it restarts a Gateway that died while it was running, but not at boot.
+
+`~/ib-gateway/<instance>/settings` holds Gateway's `jts.ini`, the `autorestart` file (the thing that saves you the daily 2FA) and `launcher.log`. Keep it between restarts; one directory per instance, never shared.
+
+### Step 3: your IB user names
+
+One env file per instance. It holds only the login name, not the password.
+
+```bash
+cp deploy/quadlet/live.env.example ~/.config/ib-gateway/live.env
+cp deploy/quadlet/live.env.example ~/.config/ib-gateway/live-read.env
+chmod 600 ~/.config/ib-gateway/*.env
+${EDITOR:-nano} ~/.config/ib-gateway/live.env        # TWS_USERID=<IB user of the live instance>
+${EDITOR:-nano} ~/.config/ib-gateway/live-read.env   # TWS_USERID=<IB user of live-read>
+```
+
+The two users must be different (the farm already uses separate IB users for `live` and `live-read`). Check without printing the names: `grep -c '^TWS_USERID=.\+' ~/.config/ib-gateway/*.env` must print `1` twice, and `grep -L your-ib-login-name ~/.config/ib-gateway/*.env` must list both files.
+
+### Step 4: passwords as Podman secrets
+
+`read -rs` does not echo and does not put the password into your shell history.
+
+```bash
+read -rs -p "IB password for live: " P; echo; printf %s "$P" | podman secret create ib-live-password - ; unset P
+read -rs -p "IB password for live-read: " P; echo; printf %s "$P" | podman secret create ib-live-read-password - ; unset P
+podman secret ls                  # shows names only, never values
+```
+
+Wrong password typed? `podman secret rm ib-live-password` and create it again. To change it later, stop the service first, then remove and recreate the secret.
+
+Using 1Password:
+```bash
+op item get "ibkr bot" --fields password --reveal | podman secret create ib-live-password -
+op item get "ibkr bot" --fields password --reveal | podman secret create ib-live-read-password -
+podman secret ls  
+```
+
+### Step 5 (recommended for the first run): VNC to see the Gateway window
+
+If no phone prompt arrives you need to see what Gateway and IBC are showing (a device list, a dialog, a login error). VNC is off by default. Enable it once, on loopback only:
+
+```bash
+P=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 8)
+echo "VNC password (copy it now, it is not stored anywhere else): $P"
+printf %s "$P" | podman secret create ib-live-vnc - ; printf %s "$P" | podman secret create ib-live-read-vnc - ; unset P
+sed -i -E 's/^#(PublishPort=127\.0\.0\.1:590[01]:5900|Secret=ib-live(-read)?-vnc|Environment=VNC_SERVER_PASSWORD_FILE=)/\1/' \
+    ~/.config/containers/systemd/ib-gateway-live*.container
+systemctl --user daemon-reload
+```
+
+The same generated password is used for both instances. It has 8 characters on purpose: VNC authentication only uses the first 8. Podman cannot show a secret again; if you lose it, run `podman secret rm ib-live-vnc ib-live-read-vnc`, repeat the commands above and restart the services.
+
+Ports: `live` on `127.0.0.1:5900`, `live-read` on `127.0.0.1:5901`. Connect a VNC viewer to `localhost:5901` (WSL2 forwards localhost to Windows; on a remote server use `ssh -L 5901:127.0.0.1:5901 <host>`). When everything works, comment the three lines again in the installed units and `daemon-reload`.
+
+The unit files in the repository keep these lines commented. The edit above only changes the installed copies in `~/.config/containers/systemd/`.
+
+### Step 6: start both Gateways, one after the other
+
+```bash
+deploy/start-gateways.sh live-read live
+```
+
+What it does, per instance: `systemctl --user start` the unit, then wait until the Gateway API port is open **inside the container**, which only happens after login and 2FA succeeded. Only then it starts the next instance. After `LOGIN_TIMEOUT` (default 600 s) without login it stops that instance and does not start the next. The probe runs inside the container because the published host port accepts connections even when nothing listens behind it (seen on 2026-12-19: the host port looked open while Gateway was still at the 2FA dialog).
+
+Approve each phone prompt as it arrives. Second prompt = second instance. Watch in parallel: `journalctl --user -u ib-gateway-live-read -f`.
+
+### Step 7: verify both are connected
+
+```bash
+.venv/bin/python deploy/check-gateways.py          # live=4001 and live-read=4002
+systemctl --user is-active ib-gateway-live ib-gateway-live-read
+podman ps --format '{{.Names}} {{.Status}}'        # "healthy" appears after the health check has run once
+```
+
+Expected: `OK` for both ports, with a server version and one or more accounts. `FAIL ... ConnectionRefused` means not logged in yet (or the API is not reachable); look at the journal and, with step 5, at the VNC window.
+
+### If no 2FA prompt arrives on the phone
+
+The journal shows `detected dialog entitled: Second Factor Authentication` and `You should specify the required second factor device using the SecondFactorDevice setting` (seen on 2026-12-19). IBC reached the 2FA step, so user name and password were accepted. Check, in this order:
+
+1. **VNC (step 5):** look at the Gateway window. A list of devices that waits for a selection means no push was sent yet.
+2. **Several 2FA devices** on the account (journal: `You should specify the required second factor device using the SecondFactorDevice setting`): IBC must pick one entry of the device list. Add the device name to that instance's env file, **exactly as the list shows it** (spelling, case, spaces; see "Configuration reference" below), then restart that instance:
+
+   ```bash
+   echo 'TWOFA_DEVICE=<device name as shown in the list>' >> ~/.config/ib-gateway/live-read.env
+   systemctl --user restart ib-gateway-live-read
+   ```
+
+   The name is visible in the Gateway window (VNC, step 5). No quotes around the value: Podman's `--env-file` keeps them as part of the value.
+3. **Phone side:** the prompt comes from the IBKR Mobile app (IB Key). Check notifications are allowed and that you are logged in there with the account of *this* instance. A second login for another account within seconds may replace the first prompt: start one instance only (`deploy/start-gateways.sh live-read`) until it works.
+4. **Account:** a login failure or "existing session" dialog is visible only via VNC or `launcher.log` in the settings directory.
+
+### Stop, reset, remove
+
+```bash
+systemctl --user stop ib-gateway-live ib-gateway-live-read      # stop
+podman secret rm ib-live-password ib-live-read-password         # remove secrets
+rm -rf ~/ib-gateway/live ~/ib-gateway/live-read                 # forget the session: next start needs 2FA
+```
+
+Autostart at boot is deliberately off (no `[Install]` section in the units). To enable it later, add `[Install]` with `WantedBy=default.target` to the installed units and `daemon-reload`; mind that both Gateways would then start at the same time and send two 2FA prompts at once.
+
+Validate edited units without starting anything: `QUADLET_UNIT_DIRS=<dir> /usr/lib/systemd/user-generators/podman-user-generator -dryrun`. Quoting matters: `Environment="AUTO_RESTART_TIME=07:01 AM"` needs the quotes, otherwise systemd splits at the space.
+
+## Configuration reference: three layers
+
+A Gateway setting can live in three places. Know which layer owns it before you change it.
+
+| Layer | What it is | Where you change it | Applied |
+|---|---|---|---|
+| 1. Image | Start script and templates of `gnzsnz/ib-gateway`: Xvfb, VNC, port relay, creates the two config files below from environment variables | Unit file (`Environment=`) or per-instance env file | at every container start |
+| 2. IBC | `config.ini`: logs in, answers dialogs, applies some Gateway settings, handles restarts | Env variable of layer 1 (table below), or your own template | at every container start: `config.ini` is regenerated from the template, **hand edits inside the container are lost** |
+| 3. IB Gateway | The Configure dialog (API port, precautions, trusted IPs, ...), stored in the mounted settings directory (`jts.ini` and further files, see below) | Gateway UI (VNC), or an IBC setting from layer 2 that overrides it | stored between runs; IBC overrides win at login |
+
+Environment variables are set in two places: the **unit file** for values that differ between instance types (`READ_ONLY_API`, ports) and the **env file** `~/.config/ib-gateway/<instance>.env` for per-account values (`TWS_USERID`, `TWOFA_DEVICE`). Format of the env file: one `NAME=value` per line, no quotes, no spaces around `=`. After a change: `systemctl --user restart ib-gateway-<instance>` (re-creates the container and re-reads both). Unit file changes also need `cp` to `~/.config/containers/systemd/` and `daemon-reload` first.
+
+### IBC `config.ini` key to image environment variable
+
+Verified on 2026-12-19 against the pinned image `10.50.1l` (IBC 3.24.2): rendered `config.ini` for `READ_ONLY_API`, `BYPASS_WARNING`, `TWS_USERID`, `TRADING_MODE`. Source: [`config.ini.tmpl`](https://github.com/gnzsnz/ib-gateway-docker/blob/master/stable/config/ibc/config.ini.tmpl); variable descriptions in the [image README](https://github.com/gnzsnz/ib-gateway-docker#readme); meaning of each key in the comments of IBC's own `config.ini` and the [IBC user guide](https://github.com/IbcAlpha/IBC/blob/master/userguide.md). An **empty** variable gives an empty key, and IBC then leaves the Gateway's own setting unchanged.
+
+| `config.ini` key | Environment variable | Set in our units |
+|---|---|---|
+| `IbLoginId` | `TWS_USERID` | env file |
+| `IbPassword` | `TWS_PASSWORD` or `TWS_PASSWORD_FILE` | Podman secret, `TWS_PASSWORD_FILE` |
+| `TradingMode` | `TRADING_MODE` (`live`, `paper`; `both` starts two Gateways in one container, not used here) | `live` |
+| `SecondFactorDevice` | `TWOFA_DEVICE` | not set, add to env file if the account has several devices |
+| `ReloginAfterSecondFactorAuthenticationTimeout` | `RELOGIN_AFTER_TWOFA_TIMEOUT` (image default `no`) | not set |
+| `SecondFactorAuthenticationExitInterval` | `TWOFA_EXIT_INTERVAL` | not set |
+| `ExistingSessionDetectedAction` | `EXISTING_SESSION_DETECTED_ACTION` | `primary` |
+| `OverrideTwsMasterClientID` | `TWS_MASTER_CLIENT_ID` | not set |
+| `ReadOnlyApi` | `READ_ONLY_API` | `no` (`live`), `yes` (`live-read`) |
+| `BypassOrderPrecautions`, `BypassBondWarning`, `BypassNegativeYieldToWorstConfirmation`, `BypassCalledBondWarning`, `BypassSameActionPairTradeWarning`, `BypassPriceBasedVolatilityRiskWarning`, `BypassUSStocksMarketDataInSharesWarning`, `BypassRedirectOrderWarning`, `BypassNoOverfillProtectionPrecaution` | **all nine** from the single `BYPASS_WARNING` (`yes` sets the checkbox, `no` clears it, empty leaves it) | not set |
+| `AutoLogoffTime` | `AUTO_LOGOFF_TIME` | not set |
+| `AutoRestartTime` | `AUTO_RESTART_TIME` (format `hh:mm AM/PM`) | `07:01 AM` |
+| `ColdRestartTime` | `TWS_COLD_RESTART` (`hh:mm`) | not set |
+| `AcceptIncomingConnectionAction` | `TWS_ACCEPT_INCOMING` (`accept`, `reject`, `manual`) | `accept` |
+| `AllowBlindTrading` | `ALLOW_BLIND_TRADING` | not set |
+| `SaveTwsSettingsAt` | `SAVE_TWS_SETTINGS` (for example `Every 30`) | not set |
+
+Image-level variables that are **not** `config.ini` keys:
+
+| Variable | Effect | Set in our units |
+|---|---|---|
+| `TWS_SETTINGS_PATH` | Settings directory, passed to IBC as `--tws-settings-path` | `/home/ibgateway/tws_settings` (mounted) |
+| `TWOFA_TIMEOUT_ACTION` | `restart` or `exit` when 2FA is not approved in time; passed to `ibcstart.sh` as `--on2fatimeout`. `restart` is required for `AUTO_RESTART_TIME` | `restart` |
+| `TIME_ZONE` | `TimeZone` in `jts.ini`, **only written if `jts.ini` does not exist yet** (a mounted settings directory with an existing `jts.ini` keeps its value). Set `TZ` too | `America/New_York` |
+| `TWS_PASSWORD_FILE`, `VNC_SERVER_PASSWORD_FILE` | Read a secret from a file | both |
+| `JAVA_HEAP_SIZE` | Gateway heap in MB (image default 768) | not set |
+| `CUSTOM_CONFIG` | `yes` = skip all template steps (see below) | not set |
+| `START_SCRIPTS`, `X_SCRIPTS`, `IBC_SCRIPTS` | Run your scripts at start / after Xvfb / after IBC | not set |
+| `SSH_*` | SSH tunnel for the API port | not used |
+
+### IBC keys without an environment variable
+
+These keys are hard-coded in the image's template, or left empty: `FIX*`, `SecondFactorAuthenticationTimeout=180`, `ExitAfterSecondFactorAuthenticationTimeout=no`, `AcceptNonBrokerageAccountWarning=yes`, `LoginDialogDisplayTimeout=60`, `IbDir`, `StoreSettingsOnServer`, `MinimizeMainWindow=no`, `OverrideTwsApiPort`, `ReadOnlyLogin=no`, `AcceptBidAskLastSizeDisplayUpdateNotification=accept`, `SendMarketDataInLotsForUSstocks`, `TrustedTwsApiClientIPs`, `ResetOrderIdsAtStart`, `ConfirmOrderIdReset`, `ClosedownAt`, `ConfirmCryptoCurrencyOrders=transmit`, `DismissPasswordExpiryWarning=no`, `DismissNSEComplianceNotice=yes`, `CommandServerPort=0`, `ControlFrom`, `BindAddress`, `CommandPrompt`, `SuppressInfoMessages=yes`, `LogStructureScope=known`, `LogStructureWhen=never`.
+
+To change one of them, or to set the nine Bypass* keys **individually**, mount your own copy of the template. Variables like `${TWS_USERID}` inside it are still filled in, so only the lines you change are yours:
+
+```bash
+mkdir -p ~/ib-gateway/live-read
+podman run --rm --entrypoint cat ghcr.io/gnzsnz/ib-gateway:10.50.1l \
+    /home/ibgateway/ibc/config.ini.tmpl > ~/ib-gateway/live-read/config.ini.tmpl
+${EDITOR:-nano} ~/ib-gateway/live-read/config.ini.tmpl      # for example BypassSameActionPairTradeWarning=yes
+```
+
+Add to the unit `[Container]` section (installed copy and repository copy), then `daemon-reload` and restart:
+
+```
+Volume=%h/ib-gateway/live-read/config.ini.tmpl:/home/ibgateway/ibc/config.ini.tmpl:ro,Z
+```
+
+Tested 2026-12-19 with dummy credentials: a mounted template with `BypassOrderPrecautions=no` and `BypassSameActionPairTradeWarning=yes` produced exactly those lines, while `BYPASS_WARNING=yes` still filled the other Bypass* keys and `TWS_USERID` / `READ_ONLY_API` were substituted. Keep the template under the image version: when you move to a newer image, re-extract it and re-apply your edits.
+
+`CUSTOM_CONFIG=yes` plus a mounted `config.ini` also works but is the blunt option: the container then skips **all** template steps (user id, trading mode, `jts.ini`), so that file must be complete.
+
+### The Gateway layer: Configure dialog and precautions
+
+Gateway stores what you set in its Configure dialog under the mounted settings directory, so it survives restarts. Which file holds which setting is **not yet verified**: no login has completed, so I have not seen the files. The Gateway 10.50 jars mention `jts.ini`, `tws.xml`, `ibg.xml` and `settings.xml`. After the first login look at `ls -laR ~/ib-gateway/<instance>/settings` and `head -c 300 <file>` to see the layout and whether a file is readable or encrypted.
+
+Do not edit those files by hand: Gateway rewrites them on exit and on its own schedule. Instead, in this order:
+
+1. **IBC override from the table above.** This is what the documentation you found describes: the API precautions are the nine `Bypass*` keys. IBC's own comment says they exist for "new TWS or Gateway instances that are being automatically installed and started without user intervention, or where user settings are not preserved between sessions (eg some Docker containers)". Set `BYPASS_WARNING=yes` in the unit or env file to tick all of them, or use the mounted template above to choose individually. `BYPASS_WARNING=no` **clears** all nine; leave it empty to keep what Gateway has.
+2. **Set it once in the UI** (VNC, step 5). Add `SAVE_TWS_SETTINGS=Every 30` so Gateway saves regularly and not only on exit.
+3. **`jts.ini` settings** (for example `TrustedIPs`, `UseSSL`): the image only writes `TimeZone` and a few fixed defaults. To change others mount your own `jts.ini` (`Volume=<file>:/home/ibgateway/tws_settings/jts.ini:Z`, or edit the one in the settings directory while the container is stopped).
+
+## First login and weekly 2FA
+
+1. Gateway restarts daily at `AUTO_RESTART_TIME`. IBC then reuses the stored session (the `autorestart` file) and does not ask for 2FA. IB expires the session about Sunday 01:00 ET, so one approval per week remains.
+2. If 2FA is not approved within 180 s IBC retries (`TWOFA_TIMEOUT_ACTION=restart`), which sends a new phone prompt each time. The health check kills the container after 15 min plus 10 min of failures; systemd starts it again, which sends another prompt.
+3. Once login works, check on the next day that the journal says `autorestart file found ... authentication will not be required`. That line proves weekly MFA works. `full authentication will be required` after the daily restart means MFA is still daily.
+
+## Open points
+
+- **Farm side:** the farm must not start or stop Gateway any more (`ibc.enabled: false` in each `.secret-config.yaml`) and must reconnect after Gateway restarts. That is [`todo.md`](todo.md) item 1 and is **not implemented**; today nothing reconnects.
+- **Farm under systemd:** [`todo.md`](todo.md) item 2, ordering `After=ib-gateway-live.service`. The Gateway being "started" does not mean it is logged in; the farm needs its reconnect loop.
+- **Restart time:** `AUTO_RESTART_TIME` in the units is `07:01 AM` in `America/New_York`, copied from `gateway_restart_time` in the existing secret configs. Check it against your Gateway's "Lock and Exit" setting.
+- **Health check side effect:** a container restart is a cold start of Gateway, but IBC reads the `autorestart` file from the mounted settings directory, so a restart inside the same IB session should not need 2FA. Untested.
+- **Logs:** Gateway's `launcher.log` lands in the settings mount; IBC logs go to the container's stdout (`journalctl --user -u ib-gateway-live`).

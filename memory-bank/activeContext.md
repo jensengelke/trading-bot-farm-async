@@ -6,7 +6,7 @@ Short on purpose. Finished work goes to [history.md](history.md) as one line. St
 
 1. **Repo tidy-up (done, branch `refactor`):** memory bank restructured, agent instructions made tool-neutral, demo and test-live instances removed, schema documented, `twsapi` folder and obsolete docs removed, `ib_async` pinned below 3. See [history.md](history.md).
 2. **Next: weekly MFA.** Daily 2FA is caused by the farm's `Watchdog` killing IBC's start script at Gateway's auto-restart, which turns it into a cold start. Fix: IBC runs on its own, the farm only connects and reconnects. Analysis and tasks: [`docs/todo.md`](../docs/todo.md) item 1. The Gateway restart handling, connection monitoring and reconnect logic are part of it; do not fix them separately.
-3. **Then: run on Linux** (native, systemd). Containers are parked. [`docs/todo.md`](../docs/todo.md) item 2.
+3. **Then: run on Linux.** Decided 2026-12-19: Gateway + IBC in a rootless Podman container per instance (Quadlet units in [`deploy/quadlet/`](../deploy/quadlet), pinned `ghcr.io/gnzsnz/ib-gateway:10.50.1l`), farm native under systemd. Verified up to the 2FA dialog (IBC logs in; no phone prompt arrived on the first try, cause open). Step-by-step setup, `deploy/start-gateways.sh` (sequential start, one phone) and `deploy/check-gateways.py` are in the doc. First completed login and weekly-MFA proof are open. See [`docs/linux-containers.md`](../docs/linux-containers.md), [`docs/todo.md`](../docs/todo.md) item 2.
 
 ## Where things are
 
@@ -22,7 +22,7 @@ Short on purpose. Finished work goes to [history.md](history.md) as one line. St
 
 ## Open decisions
 
-- IBC was archived 2026-09-01: keep a copy of the last release, or pick a successor, for the Linux setup.
+- IBC was archived 2026-09-01. The pinned image bundles IBC 3.24.2; gnzsnz's image moves to `ibcontroller` not before 2027-01-10. Decide then whether to stay on the pinned tag, build an own image, or follow.
 - How the farm learns that Gateway needs 2FA (alerting path) once IBC runs on its own.
 
 ## Things to remember

@@ -4,6 +4,7 @@ Completed work, newest first. One or two lines each. Details live in git history
 
 ## 2026-12
 
+- 2026-12-19: Linux container decision: gnzsnz `ib-gateway` image under rootless Podman, one Quadlet unit per instance, health-check restart, password as Podman secret. Units pass the Quadlet generator; image starts and IBC reaches the login. No real IB login yet. See `docs/linux-containers.md`.
 - 2026-12-19: Memory bank restructured into README, glossary, environment, framework, per-bot files, activeContext and this history; old `projectbrief`, `productContext`, `techContext`, `systemPatterns`, `progress` retired. Agent rules moved to a tool-neutral `AGENTS.md` pointing to `.clinerules`. Versioned schema descriptions added under `docs/schema/`. Backlog written to `docs/todo.md`.
 - 2026-12-19: Created branch `refactor`. Deleted `docs/telegram_bot.md`, `docs/todo_virtual_positions.md` and the local `twsapi/` folder. Containerization dropped for now; backlog split into "weekly MFA" and "run on Linux".
 - 2026-12-19: Removed `config/demo` and `config/test-live`. Config paths made platform agnostic (forward slashes, `_native_path`). `twsapi` dropped from `requirements.txt` (nothing imports `ibapi`); `ib_async` pinned `<3`. Two IBC ini tests skip when the external Windows file is absent.

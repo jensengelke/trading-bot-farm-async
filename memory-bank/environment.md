@@ -30,9 +30,9 @@ Secret config sections:
 
 | | Today | Planned |
 |---|---|---|
-| Runs on | Windows server (production), WSL2 Linux (development, no IB Gateway) | Linux, native processes under systemd (containers parked) |
-| IB Gateway | Windows install `C:/Jts`, version 1050, bundled JRE | Linux install, run by IBC's own start script, see [`docs/todo.md`](../docs/todo.md) |
-| IBC | `C:/IBC` | To be replaced by a maintained image (IBC archived 2026-09-01) |
+| Runs on | Windows server (production), WSL2 Linux (development, no IB Gateway) | Linux: farm native under systemd, Gateway + IBC in rootless Podman containers (Quadlet) |
+| IB Gateway | Windows install `C:/Jts`, version 1050, bundled JRE | Container image `ghcr.io/gnzsnz/ib-gateway:10.50.1l` (not yet run with a real login), see [`docs/linux-containers.md`](../docs/linux-containers.md) |
+| IBC | `C:/IBC` | IBC 3.24.2 inside that image (IBC archived 2026-09-01) |
 | Python | 3.12 target; test suite also passes on 3.14 | |
 
 Path rules: write paths in config with forward slashes (`C:/IBC/config-live.ini`). Python accepts them on Windows and Linux. `ib_connection._native_path` converts to the OS form just before launching IBC. Do not add new backslash paths.

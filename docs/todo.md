@@ -27,9 +27,14 @@ Open work, roughly in priority order. Finished items move to `memory-bank/histor
 
 ## 2. Run on Linux
 
-**Goal:** run the farm and its IB Gateway on a Linux machine (cheaper). Containers are *not* required, so this item is native processes first (systemd or similar). Always prefer Podman over Docker if containers are used later.
+**Goal:** run the farm and its IB Gateway on a Linux machine (cheaper). **Chosen approach (2026-12-19): IB Gateway + IBC in one rootless Podman container per instance, run by systemd through Quadlet; the farm runs natively under systemd on the host.** Decision, evidence and install steps: [`linux-containers.md`](linux-containers.md). Units: [`deploy/quadlet/`](../deploy/quadlet). A native Gateway install is the fallback.
 
-- [ ] Gateway on Linux: install IB Gateway (offline installer from IB), Java as required by that Gateway version, IBC (archived 2026-09-01; keep a copy of the last release), a virtual display (Xvfb) because Gateway needs a display, and `ibcstart.sh`/`gatewaystart.sh`. Decide whether to build on an existing project (see "Parked: containers" for what exists, for example gnzsnz's scripts) instead of hand-rolling.
+- [ ] **Container: first real login.** Create the Podman secrets, start `ib-gateway-live-read`, approve 2FA, confirm the API port opens and `ib_async` connects from the host (`127.0.0.1:4002`). Nothing past the login screen has been run.
+- [ ] **Container: prove weekly MFA.** After the daily restart check the log for `autorestart file found ... authentication will not be required`. Also check that a health-check kill inside one IB session does not force 2FA. If it does, lengthen the health tolerance or drop `HealthOnFailure=kill`.
+- [ ] **Container: second instance.** Run `live` and `live-read` together (separate settings directories, separate IB users) and confirm no `autorestart` file clash.
+- [ ] **Container: Gateway version.** Decide when to move off the pinned `10.50.1l` image; build an own image from gnzsnz's `stable/Dockerfile` if needed. gnzsnz's image switches from IBC to `ibcontroller` on `master` not before 2027-01-10 (breaking change): stay on a pinned tag until you have read the migration guide.
+
+- [x] Gateway on Linux: decided on the gnzsnz container image (see above and "Container projects considered"). Native install (offline installer, Java, IBC, Xvfb, `ibcstart.sh`) is only the fallback.
 - [ ] Run Gateway under systemd (`Restart=always`, a stable `TWS_SETTINGS_PATH`, one service per instance: ports 4001 `live`, 4002 `live-read`, separate IB users) so the IBC start script keeps running across the daily auto-restart (item 1).
 - [ ] Run the farm under systemd per instance (`WorkingDirectory` = repo root because `logs/` and `data/` are relative; `Restart=on-failure`, dependency on the Gateway service, `TimeoutStopSec` above the shutdown time).
 - [ ] Signal handling: `trading_bot_farm.py` uses `signal.signal` with an `asyncio.Event`; switch to `loop.add_signal_handler` for SIGTERM/SIGINT on POSIX (keep the Windows fallback) so `systemctl stop` shuts down gracefully and protective orders stay.
@@ -40,9 +45,9 @@ Open work, roughly in priority order. Finished items move to `memory-bank/histor
 - [ ] Write the runbook: first start, weekly 2FA, upgrade of Gateway and IBC, backup and restore of `data/`.
 - [ ] Linux test pass: `python -m pytest tests -q` already passes on Linux (123 passed, 2 skipped). Add a test or smoke check for the systemd-facing parts you change.
 
-### Parked: containers (not planned now)
+### Container projects considered
 
-Research from 2026-12-19, from GitHub READMEs; nothing was run. Revisit if a container setup becomes worthwhile (one Gateway container plus one farm container per instance, a web UI container later, Podman first).
+Research from 2026-12-19. gnzsnz's image was pulled and started with dummy credentials under Podman 6.1.2; the others are from READMEs only.
 
 | Project | Notes |
 |---|---|
@@ -51,7 +56,7 @@ Research from 2026-12-19, from GitHub READMEs; nothing was run. Revisit if a con
 | [heshiming/ibga](https://github.com/heshiming/ibga) | Headless, claims daily restart handling and 2FA support; README is thin. |
 | [code-hustler-ft3d/ibg-controller](https://github.com/code-hustler-ft3d/ibg-controller) | Not IBC: Python controller plus a Java agent. TOTP 2FA, adopts Gateway's own daily restart, `/health` endpoint. Created 2026-04, MIT, young. |
 
-Container-specific questions for later: Podman rootless compatibility of the chosen image, publishing no API port beyond a private network, mounting settings files (`jts.ini`, IBC ini) and secrets, stdout logging, container health checks.
+Answered in [`linux-containers.md`](linux-containers.md): rootless Podman works with `UserNS=keep-id:uid=1000,gid=1000`; the API port is published on `127.0.0.1` only; settings are a bind mount; the password is a Podman secret read through `TWS_PASSWORD_FILE`; a Podman health check on the API port restarts a stuck container. A later web UI or farm container is still open.
 
 ## 3. Clean up `config/*/ibc_config.ini`
 
