@@ -1,4 +1,56 @@
-# Instructions for Cline
-- This project uses a Memory Bank located in the `memory-bank/` directory.
-- At the start of every task, read ALL files in `memory-bank/` to understand project context.
-- Update the memory bank files (especially `activeContext.md` and `progress.md`) as work progresses or when significant decisions are made.
+# Project rules for AI coding agents
+
+These rules apply to every agent working in this repository (Cline, Bob, Claude Code, Copilot, Cursor, a human). This file is the single place to change them. `AGENTS.md` points here so tools that look for that name find it.
+
+## 1. Memory bank
+
+The project context lives in `memory-bank/`. It is plain Markdown and tool-neutral.
+
+- At the start of a task read `memory-bank/README.md`, then `activeContext.md`, `glossary.md` and `environment.md`.
+- Read `framework.md` when touching `framework/`, and the matching `memory-bank/bots/<type>.md` when touching a bot. Do not read `history.md` unless you need the past.
+- Read `docs/todo.md` before planning new work; it is the backlog.
+- Before finishing a task update the memory bank for what you changed:
+  - `activeContext.md`: current focus, open decisions, next step. Keep it short. Move finished items to `history.md` as one line.
+  - `framework.md`, `environment.md`, `bots/*.md`, `glossary.md`: only if the facts they state changed.
+- Each fact lives in one file. Link instead of copying.
+- The memory bank describes the code **as it is**. When you find it disagrees with the code, fix whichever is wrong in the same change. Never write plans or wishes as if they were implemented; plans go to `docs/todo.md`.
+- New bot: add `memory-bank/bots/<type>.md`, `docs/<type>.md`, tests, and a row in `memory-bank/README.md`.
+
+## 2. Database schema changes
+
+The schema is versioned (`SCHEMA_VERSION` in `framework/db_schema.py`, stored in `PRAGMA user_version`). Migration or backup/restore may become necessary, so every version stays reproducible.
+
+- Any change to a table, column, constraint or index bumps `SCHEMA_VERSION`.
+- Add `docs/schema/schema-v<N>.md` for the new version, including a "Changes from v<N-1>" section with the migration steps (or the reason there are none). Do not rewrite older version files except to correct a factual error.
+- Update the version table in `docs/schema/README.md` and the schema references in `memory-bank/framework.md`.
+- Keep `framework/db_transfer.py` in step (`TABLES`, `FORMAT_VERSION`) and its tests.
+- Full procedure: `docs/schema/README.md`.
+
+## 3. Code and config conventions
+
+- Make the smallest change that solves the task. Do not refactor unrelated code.
+- Python 3.12 target, asyncio, `ib_async` (pinned `<3` until the migration in `docs/todo.md`), Pydantic v2. No separate IB API (`ibapi`/`twsapi`) is needed or used.
+- Bots extend `BotBase`, live in `bots/<type>/` and are configured by `config/<instance>/<bot id>.yaml` whose `type:` equals the directory name.
+- Place orders only through `self.order_service`. Do not subscribe to `ib.errorEvent` in a bot; override `_on_ib_error`.
+- Paths in config and code must work on Windows and Linux: use forward slashes in YAML and `pathlib`/`os.path` in Python. Do not add backslash paths or `C:\` literals to code.
+- Target platforms: Windows (today) and Linux (planned, native processes under systemd; containers are parked). If containers are used, prefer **Podman** over Docker.
+- Instances are `live` and `live-read` only.
+
+## 4. Secrets
+
+- Never print, log, copy into docs, tests or chat, or commit values from `.secret-config.yaml`, or credential fields in `ibc_config.ini` (`IbLoginId`, `IbPassword`).
+- When showing config, mask secret values.
+- Do not add credentials to images, service files or any file tracked by git.
+
+## 5. Tests and checks
+
+- Run `python -m pytest tests -q` from the repo root (`pip install -r requirements.txt pytest`; no pytest plugins needed). Expected today: 123 passed, 2 skipped (they need a Windows IBC ini file). `python -m unittest discover -s tests` also works (125 tests).
+- Add or update tests for behaviour you change. Tests must not need a live IB Gateway.
+- Run from the repository root: logs go to `logs/<instance>/` and databases to `data/`, both relative to the working directory.
+- Do not run `trading_bot_farm.py` against a live instance unless the user asks. It can place real orders.
+
+## 6. Git hygiene
+
+- `twsapi/` is gitignored (IB API installer, not needed). Do not commit it.
+- Do not commit `logs/`, `*.db` or `.secret-config.yaml`.
+- Do not rewrite history or force-push unless asked.

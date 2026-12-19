@@ -5,6 +5,7 @@ Manages a shared IB connection that can be used by multiple bots.
 """
 
 import asyncio
+import os
 from typing import Optional
 from ib_async import IB, Forex
 import logging
@@ -15,6 +16,14 @@ from ib_async import IBC, Watchdog, util
 from datetime import datetime, timedelta
 import pytz
 import socket
+
+
+_IBC_PATH_ARGS = ("twsPath", "twsSettingsPath", "ibcPath", "ibcIni", "javaPath")
+
+
+def _native_path(value):
+    """Convert a configured path (forward slashes allowed on every OS) to the OS-native form."""
+    return os.path.normpath(value) if value else value
 
 
 def _patch_ibc_for_windows():
@@ -42,15 +51,12 @@ def _patch_ibc_for_windows():
             on2fatimeout=("--on2fatimeout=", "/On2FATimeout:"),
         )
 
-        cmd = [
-            (
-                f"{self.ibcPath}\\scripts\\StartIBC.bat"
-                if self._isWindows
-                else f"{self.ibcPath}/scripts/ibcstart.sh"
-            )
-        ]
+        script = "StartIBC.bat" if self._isWindows else "ibcstart.sh"
+        cmd = [os.path.join(_native_path(self.ibcPath), "scripts", script)]
         for k, v in util.dataclassAsDict(self).items():
             arg = args[k][self._isWindows]
+            if k in _IBC_PATH_ARGS:
+                v = _native_path(v)
             if v:
                 if arg.endswith("=") or arg.endswith(":"):
                     cmd.append(f"{arg}{v}")

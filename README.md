@@ -2,11 +2,12 @@
 
 ## setup
 ### prereqs
-1. Python 3.12
-1. This README assumes running on a Windows machine, with IB's API installed in `c:\twsapi-latest\source\pythonclient`. Update requirements.txt if your installation is in a different location.
+1. Python 3.12 (the test suite also passes on 3.14)
+1. No separate IB API (`twsapi` / `ibapi`) installation is needed. `ib_async` implements the IB wire protocol itself.
+1. An IB Gateway or TWS to connect to. Today it runs on the same Windows machine; running on Linux is planned (see `docs/todo.md`).
 
 ### Optional: IBC
-https://github.com/IbcAlpha/IBC extracted to c:\ibc
+https://github.com/IbcAlpha/IBC extracted to c:/ibc (the IBC repository was archived in September 2026)
 
 ### Create a virtual environment
 ```bash

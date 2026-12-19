@@ -154,3 +154,5 @@ config/**/.secret-config.yaml
 logs/
 *.log
 *.db
+# Local IB API installer (not needed: ib_async implements the protocol)
+twsapi/

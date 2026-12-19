@@ -1,7 +1,0 @@
-connection:
-  host: "127.0.0.1"
-  port: 4003
-  client_id: 2
-
-database:
-  path: "data/demo_positions.db"

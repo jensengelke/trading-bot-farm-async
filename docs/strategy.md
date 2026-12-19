@@ -25,7 +25,7 @@ The `strategy` bot is a production options strategy execution engine designed to
 
 ## 2. Configuration Parameters
 
-The Strategy bot configuration file is stored in an environment directory (e.g., `config/live/strategy_fkk.yaml`, `config/demo/strategy_30DTE_butterfly.yaml`). The schema is strictly validated by Pydantic (`extra: "forbid"`).
+The Strategy bot configuration file is stored in an environment directory (e.g., `config/live/strategy_fkk.yaml`, `config/live/strategy_jadelizzard.yaml`). The schema is strictly validated by Pydantic (`extra: "forbid"`).
 
 ### Root Configuration Parameters
 

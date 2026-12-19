@@ -1,6 +1,6 @@
 PyYAML>=6.0
-c:\twsapi-latest\source\pythonclient
-ib_async>=2.1.0
+# ib_async 3.x removed LimitOrder/StopOrder from ib_async.order (see docs/todo.md). Pin below 3 until migrated.
+ib_async>=2.1.0,<3
 pydantic
 croniter
 pytz
