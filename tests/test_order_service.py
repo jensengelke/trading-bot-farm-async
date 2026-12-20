@@ -274,6 +274,32 @@ class TestPersistenceFromEvents(OrderServiceTestCase):
         self.assertEqual(self.pm.get_position(p.position_id).status, "OPEN")
         self.assertEqual(len(self.pm.get_fills_for_position(p.position_id)), 1)
 
+    def test_reconnect_syncs_what_happened_while_disconnected(self):
+        p = self.new_position()
+        trade = self.place(p, LimitOrder("BUY", 1, 1.0), ROLE_OPEN)
+        # Events missed during the outage: state is only visible on the trade object.
+        trade.orderStatus.status = "Filled"
+        trade.orderStatus.filled = 1
+        trade.orderStatus.avgFillPrice = 1.0
+        trade.orderStatus.permId = 5100
+        fill = Fill(Contract(conId=0, secType="BAG", symbol="SPX"),
+                    Execution(execId="E7", side="BOT", shares=1, price=1.0, cumQty=1, avgPrice=1.0,
+                              orderId=trade.order.orderId, permId=5100, orderRef=trade.order.orderRef),
+                    CommissionReport(), datetime(2026, 7, 2, 17, 0, tzinfo=timezone.utc))
+        trade.fills.append(fill)
+        self.assertEqual(self.pm.get_position(p.position_id).status, "ENTRY_PENDING")
+
+        self.ib.connectedEvent.emit()
+
+        self.assertEqual(self.pm.get_position(p.position_id).status, "OPEN")
+        self.assertEqual(len(self.pm.get_fills_for_position(p.position_id)), 1)
+
+    def test_detach_stops_reconnect_sync(self):
+        self.service.detach(self.ib)
+        self.service.sync_from_ib = MagicMock()
+        self.ib.connectedEvent.emit()
+        self.service.sync_from_ib.assert_not_called()
+
 
 class TestShutdown(OrderServiceTestCase):
     def test_cancels_only_unprotected_orders_of_the_bot(self):

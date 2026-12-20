@@ -102,6 +102,22 @@ class TestTelegramFormatters(unittest.TestCase):
     def test_format_order_fill(self):
         order = Order(orderId=102, action="SELL", totalQuantity=1, orderRef="test_fill")
     @patch("framework.bot_base.get_bot_logger")
+    def test_reconnect_requests_open_orders_again(self, mock_logger):
+        mock_sys_config = MagicMock()
+        mock_sys_config.get.side_effect = lambda k, d=None: {
+            "telegram.connections.default": {"token": "123:ABC", "chat_id": "456"},
+        }.get(k, d)
+        bot = Bot("telegram_test", {"type": "telegram", "connection": "default"}, mock_sys_config, MagicMock())
+        bot.ib = MagicMock()
+        bot._running = True
+
+        with patch.object(bot, "_dispatch_message"):
+            bot._on_connected()
+
+        bot.ib.reqAutoOpenOrders.assert_called_once_with(True)
+        bot.ib.reqAllOpenOrders.assert_called_once()
+
+    @patch("framework.bot_base.get_bot_logger")
     def test_bot_initialization_and_filtering(self, mock_logger):
         mock_sys_config = MagicMock()
         mock_sys_config.get.side_effect = lambda k, d=None: {

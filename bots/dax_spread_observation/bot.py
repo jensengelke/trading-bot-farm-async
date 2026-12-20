@@ -94,11 +94,10 @@ class Bot(BotBase):
             self.logger.warning(f"Could not request auto open orders: {e}")
 
         # Set market data type (e.g. 3 for delayed if Eurex API subscription is delayed)
-        try:
-            self.ib.reqMarketDataType(self.validated_config.market_data_type)
-            self.logger.info(f"Set IB market data type to {self.validated_config.market_data_type}")
-        except Exception as e:
-            self.logger.warning(f"Could not set market data type: {e}")
+        self._set_market_data_type()
+        # The market data type is per connection, so set it again after a reconnect.
+        # MarketDataService registers its own re-subscribe handler later, so this runs first.
+        self.ib.connectedEvent += self._set_market_data_type
 
         self.market_data = MarketDataService(self.ib, self.logger)
 
@@ -119,10 +118,19 @@ class Bot(BotBase):
 
             await asyncio.sleep(self.validated_config.monitoring_interval_seconds)
 
+    def _set_market_data_type(self) -> None:
+        try:
+            self.ib.reqMarketDataType(self.validated_config.market_data_type)
+            self.logger.info(f"Set IB market data type to {self.validated_config.market_data_type}")
+        except Exception as e:
+            self.logger.warning(f"Could not set market data type: {e}")
+
     async def stop(self) -> None:
         """Stop the DAX Spread Observation bot."""
         self.logger.info(f"Stopping DAX Spread Observation bot: {self.bot_id}")
         self._running = False
+        if self.ib:
+            self.ib.connectedEvent -= self._set_market_data_type
 
         if self.market_data and self.underlying_contract:
             try:

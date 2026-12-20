@@ -66,7 +66,12 @@ Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 
 - The farm connects directly via `connectAsync(host, port, clientId)`.
 - Gateway and IBC lifecycle is managed externally (rootless Podman containers, see [`docs/linux-containers.md`](../docs/linux-containers.md)). The farm does not start or stop Gateway.
-- Only the `telegram` bot reacts to `disconnectedEvent` (notification). Reconnect loop and state re-attach are open tasks in [`docs/todo.md`](../docs/todo.md) item 1.
+- Reconnect (2026-12-19): `IBConnectionManager` listens to `disconnectedEvent`. Unless `disconnect()` was called, it starts one background loop that calls `connectAsync` on the **same** `IB` object (so every bot's `self.ib` stays valid). Backoff starts at 5 s, doubles to a 60 s cap, never gives up (Gateway can be down for minutes or wait for 2FA). `disconnect()` cancels the loop. `IBConnectionManager.connect()` after a drop reuses the `IB` object too.
+- State restore after a reconnect hangs on `ib.connectedEvent` (emitted by `ib_async` after each successful connect, after its own sync): `OrderService` runs `sync_from_ib`; `MarketDataService` calls `reqMktData` again for every active subscription and replaces its tickers; the `telegram` bot re-requests open orders; `dax_spread_observation` sets the market data type again. A disconnect marks working orders `Inactive` inside `ib_async`, so `OrderService` stores that status until the sync after reconnect corrects it.
+- Verified 2026-12-20 on the real `live-read` Gateway: socket killed twice, reconnect after 1 attempt each, same `IB` object, market data re-subscribed, `sync_from_ib` ran. The smoke test set `reqMarketDataType(3)` only once at start and got error 354 (no EUREX data package) for DAX after each reconnect, which fits the market data type being per connection (inferred, not isolated); `dax_spread_observation` therefore sets it on `connectedEvent`.
+- Seen across a real IBC auto-restart on `live` (2026-12-20): disconnect at the scheduled second, first attempt failed, second succeeded 11 s after the disconnect.
+- Not detected by the farm: a half-dead Gateway (socket open, data requests time out, no `disconnectedEvent`), seen after the host slept. Covered outside the farm by `deploy/probe-gateway.py` (see `docs/linux-containers.md`, "Gateway probe"); the farm itself has no probe.
+- Not covered: bots that call `reqMktData` directly (`strategy`, `verify`, `entry_conditions`, `exit_conditions`, `option_utils`) do short-lived requests and do not restore them. `optionomega`'s trading loop is a skeleton. Position reconciliation after a gap is still missing (see below).
 
 ## Known gaps
 
@@ -74,7 +79,6 @@ Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 |---|---|---|
 | Exit conditions not evaluated | `bots/strategy/bot.py` | Framework code is ready; later strategies will use it |
 | No reconciliation loop | framework | Virtual positions are not compared to `ib.positions()`; manual closes in TWS are not detected. `PARTIALLY_EXPIRED` is defined but never set |
-| No resync after reconnect | `OrderService.attach` / `sync_from_ib` | `attach` is a no-op for an `IB` object it already knows, so after a reconnect nothing re-persists missed status or fills |
 | `signal.signal` + `asyncio.Event` | `trading_bot_farm.py` | May not wake the loop promptly on Linux for SIGTERM; verify when moving to Linux |
 | Flex config unused | `FlexConfig` | `flex_token` and `flex_query_id` are required by `ConfigModel` (startup fails without them) but nothing reads them |
 | `ib_async` 3.x incompatible | `bots/strategy/bot.py:11`, `framework/limit_chaser.py`, `framework/broker_exits.py` | Pinned `<3`; see backlog |

@@ -1,0 +1,18 @@
+# Runs ib-gateway-probe@<port>.service periodically. The instance name is the Gateway port:
+#   ib-gateway-probe@4001.timer   live
+#   ib-gateway-probe@4002.timer   live-read
+#
+# No [Install] section on purpose: nothing starts at boot or login. Start it by hand for a test
+#   systemctl --user start ib-gateway-probe@4001.timer
+# and it runs until you stop it or the user manager ends (logout, reboot, WSL shutdown).
+# On the target machine add an [Install] section (WantedBy=timers.target) or enable it with a
+# drop-in, see docs/linux-containers.md.
+
+[Unit]
+Description=Periodic IB Gateway probe on port %i
+
+[Timer]
+# First run 30 s after the timer starts, then 5 minutes after the previous run finished.
+OnActiveSec=30s
+OnUnitInactiveSec=5min
+AccuracySec=10s

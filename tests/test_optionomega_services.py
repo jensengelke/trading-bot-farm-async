@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 import pytz
-from ib_async import Contract, LimitOrder, OrderStatus, Ticker, Trade
+from ib_async import IB, Contract, LimitOrder, OrderStatus, Ticker, Trade
 
 from bots.optionomega.config import (
     EntryConfig,
@@ -59,6 +59,24 @@ class TestMarketDataService(unittest.TestCase):
         self.service.unsubscribe(c)
         self.assertNotIn(12345, self.service._ref_counts)
         self.ib.cancelMktData.assert_called_once_with(c)
+
+    def test_resubscribes_active_contracts_on_reconnect(self):
+        ib = IB()
+        ib.reqMktData = MagicMock()
+        service = MarketDataService(ib, self.logger)
+        c1, c2 = Contract(conId=1, symbol="SPY"), Contract(conId=2, symbol="QQQ")
+        service.subscribe(c1, "106")
+        service.subscribe(c2)
+        service.unsubscribe(c2)  # no longer active, must not come back
+        ib.reqMktData.reset_mock()
+        new_ticker = Ticker(contract=c1)
+        ib.reqMktData.return_value = new_ticker
+
+        ib.connectedEvent.emit()
+
+        ib.reqMktData.assert_called_once_with(c1, "106", False, False)
+        self.assertIs(service._tickers[1], new_ticker)
+        self.assertNotIn(2, service._tickers)
 
     def test_quote_validation(self):
         c = Contract(conId=100, symbol="SPY")

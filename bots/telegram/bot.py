@@ -221,6 +221,12 @@ class Bot(BotBase):
         if not self._running:
             return
         self.logger.info("IBKR connection established event received")
+        # Open-order subscriptions end with the old connection; request them again.
+        try:
+            self.ib.reqAutoOpenOrders(True)
+            self.ib.reqAllOpenOrders()
+        except Exception as e:
+            self.logger.warning(f"Could not re-request open orders after reconnect: {e}")
         if self.validated_config.notifications.notify_on_connection:
             host = self.system_config.get("connection.host", "")
             port = self.system_config.get("connection.port", 0)

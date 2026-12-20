@@ -1,0 +1,14 @@
+[Unit]
+Description=Probe IB Gateway on port %i (connect, account summary, SPX lookup)
+# Not a dependency of the Gateway or the farm on purpose: a failing probe only reports.
+# For an alert, add an OnFailure= unit of your own (mail, Telegram, ...).
+#OnFailure=probe-alert@%n.service
+
+[Service]
+Type=oneshot
+# ADAPT: path of the repository and its virtualenv on the target machine.
+WorkingDirectory=%h/trading-bot-farm-async
+ExecStart=%h/trading-bot-farm-async/.venv/bin/python deploy/probe-gateway.py --port %i
+# 3 attempts x (3 steps up to 20 s + 20 s pause) stays well below this.
+TimeoutStartSec=300
+# The probe is read-only and has its own client id (96). It never restarts the Gateway.

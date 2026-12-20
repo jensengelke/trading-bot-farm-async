@@ -30,6 +30,8 @@ Status: **verified up to the login screen only.** The image pulls and starts und
 - [`deploy/quadlet/live.env.example`](../deploy/quadlet/live.env.example): template for the per-instance env file (user id only).
 - [`deploy/start-gateways.sh`](../deploy/start-gateways.sh): starts the Gateways **one at a time**, waits until each is logged in before starting the next (one phone receives all 2FA prompts, the last prompt wins).
 - [`deploy/check-gateways.py`](../deploy/check-gateways.py): connects from the host with `ib_async` (read-only, client id 99) and reports per instance.
+- [`deploy/probe-gateway.py`](../deploy/probe-gateway.py): the **health probe** (see "Gateway probe" below). Exit 0 healthy, 1 failed.
+- [`deploy/systemd/ib-gateway-probe@.service`](../deploy/systemd/ib-gateway-probe@.service) and [`.timer`](../deploy/systemd/ib-gateway-probe@.timer): run the probe every 5 minutes, one instance per Gateway port (`ib-gateway-probe@4001`).
 
 Secrets live only in Podman secrets (password) and in `~/.config/ib-gateway/*.env` (user id, mode 600), never in the repository. Type them yourself; do not paste them into a chat or an AI agent's terminal.
 
@@ -261,12 +263,54 @@ Do not edit those files by hand: Gateway rewrites them on exit and on its own sc
 
 1. Gateway restarts daily at `AUTO_RESTART_TIME`. IBC then reuses the stored session (the `autorestart` file) and does not ask for 2FA. IB expires the session about Sunday 01:00 ET, so one approval per week remains.
 2. If 2FA is not approved within 180 s IBC retries (`TWOFA_TIMEOUT_ACTION=restart`), which sends a new phone prompt each time. The health check kills the container after 15 min plus 10 min of failures; systemd starts it again, which sends another prompt.
-3. Once login works, check on the next day that the journal says `autorestart file found ... authentication will not be required`. That line proves weekly MFA works. `full authentication will be required` after the daily restart means MFA is still daily.
+3. Proven for `live` on 2026-12-20 with a test restart time 5 minutes after login: at the scheduled time Gateway restarted itself inside the running container and logged `autorestart file found ... authentication will not be required`, with no 2FA prompt. A farm-side `IBConnectionManager` client was disconnected at that moment and reconnected on its own 11 s later (second attempt; the first hit Gateway while it was still starting). Still open: the Sunday session expiry.
+4. Once login works, check on the next day that the journal says `autorestart file found ... authentication will not be required`. That line proves weekly MFA works. `full authentication will be required` after the daily restart means MFA is still daily.
+
+## Gateway probe
+
+The container health check only tests that port 4001 accepts a connection. On 2026-12-19/20 `live-read` kept the socket open and answered `reqCurrentTime` while contract lookups and account summary timed out, and nobody noticed (no `disconnectedEvent`, IBC silent, container "healthy"). `deploy/probe-gateway.py` catches that state:
+
+1. connects read-only with its own client id (96), so it also works while the farm is hung;
+2. makes a **fresh** account summary request (the cached `managedAccounts()` / `accountSummaryAsync()` would pass on a dead Gateway) and requires values with an account id;
+3. looks up `Index('SPX', 'CBOE')` (needs IB's servers, no market data subscription) and requires a `conId`.
+
+Each step has its own timeout (default 20 s). A failure is retried (3 attempts, 20 s apart) before it is reported, so a slow reply during IB's nightly reset is not an outage. Output is one line: `OK port=4001 accounts=U... spx_conId=...` or `FAIL port=4001 <step>: <reason>`; the exit code is 0 or 1. It never restarts anything, because a container restart costs a 2FA approval (see "Open points").
+
+```bash
+.venv/bin/python deploy/probe-gateway.py --port 4001      # live
+.venv/bin/python deploy/probe-gateway.py --port 4002      # live-read
+```
+
+**Scheduling (systemd, per instance).** The unit is a template, the instance name is the port. Nothing is installed or started by default, and the timer has no `[Install]` section, so it never starts at boot or login.
+
+```bash
+mkdir -p ~/.config/systemd/user      # or ~/.local/share/systemd/user if the first is not writable
+cp deploy/systemd/ib-gateway-probe@.* ~/.config/systemd/user/
+# edit WorkingDirectory/ExecStart in the .service if the repository is not ~/trading-bot-farm-async
+systemctl --user daemon-reload
+
+# Test session: runs until you stop it, logout, reboot or WSL shutdown
+systemctl --user start ib-gateway-probe@4001.timer
+journalctl --user -u ib-gateway-probe@4001 -f
+systemctl --user stop ib-gateway-probe@4001.timer          # end of the test
+systemctl --user list-timers 'ib-gateway-probe@*'
+
+# Target machine, once it works: make it permanent
+mkdir -p ~/.config/systemd/user/ib-gateway-probe@.timer.d
+printf '[Install]\nWantedBy=timers.target\n' > ~/.config/systemd/user/ib-gateway-probe@.timer.d/install.conf
+systemctl --user daemon-reload
+systemctl --user enable --now ib-gateway-probe@4001.timer
+loginctl enable-linger "$USER"      # so user timers run without a login session
+```
+
+Tested 2026-12-20 on the dev machine: against logged-in `live` it prints `OK port=4001 accounts=U... spx_conId=416904` in under a second; against a stopped Gateway it fails after 3 attempts (about 40 s) with exit 1. The timer ran by itself (30 s after start, then every 5 minutes). Not yet exercised: the half-dead state itself (it needs a Gateway that lost its IB session; the unit tests simulate it) and a real alert.
+
+A failed run puts `ib-gateway-probe@4001.service` into the `failed` state. Alerting is not wired yet: add an `OnFailure=` unit (the line is in the service file, commented out) that sends a message, or poll `systemctl --user is-failed ib-gateway-probe@4001.service` from your monitoring. Decide before relying on it what the operator does on an alert: restart the container (one 2FA approval) only after looking at `journalctl --user -u ib-gateway-live`.
 
 ## Open points
 
-- **Farm side:** the farm no longer starts or stops Gateway (IBC/Watchdog start and stop code and config removed). Gateway runs in Podman containers. Reconnecting after Gateway restarts is [`todo.md`](todo.md) item 1 and is **not yet implemented**; today nothing reconnects.
-- **Farm under systemd:** [`todo.md`](todo.md) item 2, ordering `After=ib-gateway-live.service`. The Gateway being "started" does not mean it is logged in; the farm needs its reconnect loop.
+- **Farm side:** the farm no longer starts or stops Gateway (IBC/Watchdog start and stop code and config removed). Gateway runs in Podman containers. After a Gateway restart the farm reconnects by itself: `IBConnectionManager` retries `connectAsync` on the same `IB` object (5 s, doubling to 60 s, never giving up) and the order, market data and Telegram state is restored on `connectedEvent` (see [`shared_connection.md`](shared_connection.md)). Unit-tested, and smoke-tested against `live-read` by dropping the client socket (2026-12-20); a real Gateway auto-restart is not yet verified ([`todo.md`](todo.md) item 1). A Gateway that lost its IB session but keeps the API socket open (seen after the host slept) is not detected; restarting the container fixed it, with one 2FA prompt. The **first** connect at farm start is not retried: if Gateway is not up yet, `connect()` raises.
+- **Farm under systemd:** [`todo.md`](todo.md) item 2, ordering `After=ib-gateway-live.service`. The Gateway being "started" does not mean it is logged in, and a first connect that fails ends the bot start, so use `Restart=on-failure` (or wait for the port) until the first connect is retried too.
 - **Restart time:** `AUTO_RESTART_TIME` in the units is `07:01 AM` in `America/New_York`, copied from `gateway_restart_time` in the existing secret configs. Check it against your Gateway's "Lock and Exit" setting.
-- **Health check side effect:** a container restart is a cold start of Gateway, but IBC reads the `autorestart` file from the mounted settings directory, so a restart inside the same IB session should not need 2FA. Untested.
+- **Health check side effect:** a container restart is a cold start of Gateway, but IBC reads the `autorestart` file from the mounted settings directory. **Measured 2026-12-20: every start after a clean container stop (`systemctl stop/restart`, SIGTERM) logged `autorestart file not found: full authentication will be required` and needed 2FA (5 of 5 starts).** Only the in-container auto-restart at `AUTO_RESTART_TIME` found the file and skipped 2FA (2 of 2). A kill by the health check (`HealthOnFailure=kill`, SIGKILL) was not tested, so assume it costs one 2FA approval too until proven otherwise.
 - **Logs:** Gateway's `launcher.log` lands in the settings mount; IBC logs go to the container's stdout (`journalctl --user -u ib-gateway-live`).

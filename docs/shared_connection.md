@@ -214,17 +214,37 @@ async def connect(self, host: str, port: int, client_id: int) -> IB:
         # Only one bot can create/access connection at a time
         if self._connected and self._ib and self._ib.isConnected():
             return self._ib  # Reuse existing
-        # Create new connection
-        self._ib = IB()
+        # Create the IB object once; a dropped one is reused
+        if self._ib is None:
+            self._ib = IB()
         await self._ib.connectAsync(host, port, clientId=client_id)
         return self._ib
 ```
+
+## Automatic Reconnect
+
+When Gateway restarts or the socket drops, `ib.disconnectedEvent` starts a background loop in `IBConnectionManager`. It calls `connectAsync` on the same `IB` object, so the `self.ib` reference of every bot stays valid.
+
+- First attempt after 5 s, delay doubles per failed attempt up to 60 s. The loop never gives up (Gateway may be down for minutes or wait for 2FA).
+- `disconnect()` (framework shutdown) cancels the loop; a deliberate disconnect never triggers a reconnect.
+- The farm never starts or stops Gateway.
+
+State that a disconnect destroys is restored by listeners on `ib.connectedEvent`, which `ib_async` emits after every successful connect and its own startup sync:
+
+| Component | After reconnect |
+|---|---|
+| `OrderService` | `sync_from_ib` re-persists order status and fills missed during the outage |
+| `MarketDataService` | `reqMktData` again for every active subscription; `_tickers` get the new `Ticker` objects |
+| `telegram` bot | `reqAutoOpenOrders` and `reqAllOpenOrders` again, then the connection alert |
+| `dax_spread_observation` bot | `reqMarketDataType` again |
+
+Bots that call `reqMktData` directly for a short request do not restore it.
 
 ## Future Enhancements
 
 Potential improvements to the shared connection system:
 
-1. **Connection Health Monitoring**: Automatic reconnection on disconnect
+1. **Connection State Reporting**: last connect time, last disconnect reason, alert when 2FA is pending
 2. **Connection Pooling**: Multiple connections with different client IDs
 3. **Per-Bot Client IDs**: Automatic client ID assignment from a pool
 4. **Connection Metrics**: Track connection usage and performance

@@ -38,6 +38,21 @@ class MarketDataService:
         self._ref_counts: Dict[int, int] = {}
         self._contracts: Dict[int, Contract] = {}
         self._tickers: Dict[int, Ticker] = {}
+        self._generic_ticks: Dict[int, str] = {}
+        # A disconnect closes every subscription; request them again after a reconnect.
+        self.ib.connectedEvent += self._resubscribe_all
+
+    def _resubscribe_all(self) -> None:
+        """Request market data again for every active subscription after a reconnect."""
+        for con_id, contract in list(self._contracts.items()):
+            try:
+                self._tickers[con_id] = self.ib.reqMktData(
+                    contract, self._generic_ticks[con_id], False, False
+                )
+            except Exception as e:
+                self.logger.error(f"Could not re-subscribe market data for conId={con_id}: {e}", exc_info=True)
+        if self._contracts:
+            self.logger.info(f"Re-subscribed market data for {len(self._contracts)} contract(s) after reconnect")
 
     def subscribe(self, contract: Contract, generic_tick_list: str = "100,101,106") -> Ticker:
         """Subscribe to market data for a contract (increments ref count)."""
@@ -49,6 +64,7 @@ class MarketDataService:
         ticker = self.ib.reqMktData(contract, generic_tick_list, False, False)
         self._ref_counts[con_id] = 1
         self._contracts[con_id] = contract
+        self._generic_ticks[con_id] = generic_tick_list
         self._tickers[con_id] = ticker
         self.logger.debug(f"Subscribed market data for conId={con_id} ({contract.localSymbol or contract.symbol})")
         return ticker
@@ -64,6 +80,7 @@ class MarketDataService:
             del self._ref_counts[con_id]
             ticker = self._tickers.pop(con_id, None)
             self._contracts.pop(con_id, None)
+            self._generic_ticks.pop(con_id, None)
             if ticker is not None:
                 self.ib.cancelMktData(contract)
                 self.logger.debug(f"Cancelled market data for conId={con_id}")

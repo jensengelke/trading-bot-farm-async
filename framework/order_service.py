@@ -134,7 +134,8 @@ class OrderService:
     def attach(self, ib: IB) -> None:
         """
         Subscribe to the IB events used for persistence and persist everything the
-        session already knows about. Safe to call repeatedly.
+        session already knows about. Safe to call repeatedly. After a reconnect
+        (``connectedEvent``) the session is synced again.
         """
         if any(ib is attached for attached in self._attached_ib):
             return
@@ -142,6 +143,7 @@ class OrderService:
         ib.execDetailsEvent += self._on_exec_details
         ib.commissionReportEvent += self._on_commission_report
         ib.errorEvent += self._on_error
+        ib.connectedEvent += self._on_connected
         self._attached_ib.append(ib)
         self.logger.info("Order persistence attached to IB connection")
         self.sync_from_ib(ib)
@@ -154,7 +156,20 @@ class OrderService:
                 ib.execDetailsEvent -= self._on_exec_details
                 ib.commissionReportEvent -= self._on_commission_report
                 ib.errorEvent -= self._on_error
+                ib.connectedEvent -= self._on_connected
                 self._attached_ib.remove(attached)
+
+    def _on_connected(self) -> None:
+        """
+        Re-persist orders and executions after a reconnect. The disconnect marked
+        working orders Inactive and IB replays them on connect without live events.
+        """
+        self.logger.info("IB reconnected: syncing orders and executions")
+        for ib in list(self._attached_ib):
+            try:
+                self.sync_from_ib(ib)
+            except Exception as e:
+                self.logger.error(f"Error syncing orders after reconnect: {e}", exc_info=True)
 
     def sync_from_ib(self, ib: IB) -> None:
         """
