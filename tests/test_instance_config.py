@@ -47,22 +47,28 @@ class TestInstanceConfig(unittest.TestCase):
         bots = bm.discover_bots()
         self.assertIn("strategy_fkk", bots)
         self.assertIn("strategy_jadelizzard", bots)
-        self.assertIn("telegram_notifier", bots)
+        self.assertIn("gateway_monitor", bots)
+        self.assertNotIn("telegram_notifier", bots)
         self.assertIn("verify_futures", bots)
         self.assertIn("verify_options", bots)
         self.assertIn("verify_stocks", bots)
+        cfg = bm.load_bot_config("gateway_monitor")
+        self.assertEqual(cfg.get("type"), "gateway_monitor")
+        self.assertIn("ib-gateway-live.service", cfg.get("restart_command"))
 
     def test_live_read_bot_discovery(self):
-        """Verify BotManager discovers telegram_notifier and dax_spread_monitor in config/live-read."""
+        """Verify BotManager discovers gateway_monitor and dax_spread_monitor in config/live-read."""
         bm = BotManager("config/live-read")
         bots = bm.discover_bots()
-        self.assertIn("telegram_notifier", bots)
+        self.assertIn("gateway_monitor", bots)
+        self.assertNotIn("telegram_notifier", bots)
         self.assertIn("dax_spread_monitor", bots)
         self.assertIn("verify_futures", bots)
         self.assertIn("verify_options", bots)
         self.assertIn("verify_stocks", bots)
-        bot_cfg = bm.load_bot_config("telegram_notifier")
-        self.assertEqual(bot_cfg.get("type"), "telegram")
+        bot_cfg = bm.load_bot_config("gateway_monitor")
+        self.assertEqual(bot_cfg.get("type"), "gateway_monitor")
+        self.assertIn("ib-gateway-live-read.service", bot_cfg.get("restart_command"))
         dax_cfg = bm.load_bot_config("dax_spread_monitor")
         self.assertEqual(dax_cfg.get("type"), "dax_spread_observation")
 

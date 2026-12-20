@@ -1,5 +1,7 @@
 # Bot: `telegram`
 
+**Not configured in any instance since 2026-12-20** (`telegram_notifier.yaml` removed from `config/live` and `config/live-read`; the code is kept and works if a YAML with `type: telegram` is added again). The [`gateway_monitor`](gateway_monitor.md) bot now sends the connection drop/connect messages; order, fill and daily-summary messages are not sent by anything else.
+
 Observer: sends Telegram messages for connection changes, order lifecycle, fills with commissions, and an optional daily account summary. Places no orders.
 
 - Code: `bots/telegram/bot.py`, `config.py` (`TelegramBotConfig`, `OrderNotificationsConfig`, `DailySummaryConfig`, `ObservationsConfig`), `formatters.py`. Shared pieces: `framework/telegram_client.py` (`get_telegram_client`), `account_service.py`, `formatters.py`, `option_spreads.py`.

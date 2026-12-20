@@ -6,8 +6,8 @@ An instance is a directory under `config/`. Only two exist. The former `demo` an
 
 | Instance | Purpose | IB Gateway port | client_id | IB user | Database | Bots (YAML files) |
 |---|---|---|---|---|---|---|
-| `live` | Trading | 4001 | 1 | configured in Gateway Podman unit/env | `data/live_positions.db` | `strategy_fkk`, `strategy_jadelizzard`, `telegram_notifier`, `verify_futures`, `verify_options`, `verify_stocks` |
-| `live-read` | Read-only observation, separate IB user | 4002 | 1 | configured in Gateway Podman unit/env | `data/live_read_positions.db` | `dax_spread_monitor`, `telegram_notifier`, `verify_futures`, `verify_options`, `verify_stocks` |
+| `live` | Trading | 4001 | 1 | configured in Gateway Podman unit/env | `data/live_positions.db` | `strategy_fkk`, `strategy_jadelizzard`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
+| `live-read` | Read-only observation, separate IB user | 4002 | 1 | configured in Gateway Podman unit/env | `data/live_read_positions.db` | `dax_spread_monitor`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
 
 Both connect to `127.0.0.1` today. Files ending in `.bak` are disabled bots (not `*.yaml`, so not discovered).
 
@@ -51,7 +51,7 @@ The `twsapi/` (IB's API installer, ~112 MB) was deleted from the working tree an
 python -m venv venv && pip install -r requirements.txt pytest
 
 python trading_bot_farm.py --config config/live            # run an instance
-python -m pytest tests -q                                  # 129 passed; unittest also works
+python -m pytest tests -q                                  # 179 passed; unittest also works
 python show_db.py data/live_positions.db                   # inspect a database
 python db_tool.py export data/live_positions.db out.json.gz
 python db_tool.py import data/live_positions.db out.json.gz --dry-run

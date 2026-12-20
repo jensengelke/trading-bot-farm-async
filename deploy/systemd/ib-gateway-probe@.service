@@ -1,8 +1,7 @@
 [Unit]
 Description=Probe IB Gateway on port %i (connect, account summary, SPX lookup)
 # Not a dependency of the Gateway or the farm on purpose: a failing probe only reports.
-# For an alert, add an OnFailure= unit of your own (mail, Telegram, ...).
-#OnFailure=probe-alert@%n.service
+# For a Telegram alert and an automatic restart enable the gateway_monitor bot (config/<instance>/gateway_monitor.yaml) instead of this timer.
 
 [Service]
 Type=oneshot

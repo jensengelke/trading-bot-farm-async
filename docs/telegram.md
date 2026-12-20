@@ -1,5 +1,7 @@
 ﻿# Telegram Notification Bot (`telegram`)
 
+> **Not configured in any instance since 2026-12-20.** The `telegram_notifier.yaml` files were removed from `config/live` and `config/live-read`; the code is kept. Connection messages are now sent by the [`gateway_monitor`](gateway_monitor.md) bot. To use this bot again, create `config/<instance>/telegram_notifier.yaml` as shown in step 3 below, and set `notify_on_connection: false` in one of the two bots, or every connection message arrives twice.
+
 ## 1. Overview
 
 The `telegram` bot provides asynchronous real-time notifications for automated trading operations, order state transitions, execution fills, and account health across all running bots in the Trading Bot Farm. It runs as an observer bot within the framework's single event loop and connects to the shared Interactive Brokers connection managed by `IBConnectionManager`.

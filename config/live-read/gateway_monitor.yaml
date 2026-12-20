@@ -1,0 +1,17 @@
+# Gateway Monitor Bot Configuration for live-read
+#
+# Tells you on Telegram when the IB connection drops or comes back, and when the Gateway is
+# "half-dead" (API socket open, but IB does not answer). If it stays half-dead for grace_seconds,
+# the container is restarted (one 2FA approval on the phone). See docs/gateway_monitor.md.
+type: "gateway_monitor"
+name: "IB Gateway live-read"
+connection: "default"     # References telegram.connections.default in .secret-config.yaml
+
+notify_on_connection: true       # Message when the IB connection drops or is established
+
+interval_seconds: 60.0           # Time between probes
+probe_timeout_seconds: 20.0      # SPX contract lookup that does not answer within this counts as failed
+grace_seconds: 300.0             # Half-dead for this long -> restart_command runs (0 = at once)
+
+# Quadlet unit of this instance's Gateway container. Leave empty to only alert, never restart.
+restart_command: "systemctl --user restart ib-gateway-live-read.service"
