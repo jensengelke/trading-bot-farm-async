@@ -394,6 +394,36 @@ class TestOrderErrors(OrderServiceTestCase):
         self.assertEqual(
             get_request_tracker().get_bot_for_request(trade.order.orderId), "strategy_routed")
 
+    def test_disconnect_then_replayed_working_order_restores_pending_entry(self):
+        p = self.new_position()
+        trade = self.place(p, LimitOrder("BUY", 1, -1.5), ROLE_OPEN)
+        self.set_status(trade, "Submitted")
+        # socket drop: ib_async marks the working order Inactive
+        self.set_status(trade, "Inactive")
+        self.assertEqual(self.pm.get_position(p.position_id).status, "CANCELLED")
+        # reconnect: IB replays the order as working and the sync persists it
+        self.set_status(trade, "Submitted")
+        self.assertEqual(self.pm.get_position(p.position_id).status, "ENTRY_PENDING")
+        self.assertEqual(self.pm.get_order(trade.order.orderRef)["status"], "Submitted")
+
+    def test_fill_after_disconnect_still_opens_the_position(self):
+        p = self.new_position()
+        trade = self.place(p, LimitOrder("BUY", 1, -1.5), ROLE_OPEN)
+        self.set_status(trade, "Submitted")
+        self.set_status(trade, "Inactive")  # socket drop
+        self.assertEqual(self.pm.get_position(p.position_id).status, "CANCELLED")
+        self.set_status(trade, "Filled", filled=1, avg=-1.4)  # filled during the outage
+        position = self.pm.get_position(p.position_id)
+        self.assertEqual(position.status, "OPEN")
+        self.assertEqual(position.signed_entry_price, -1.4)
+
+    def test_real_rejection_stays_cancelled_after_a_later_sync(self):
+        p = self.new_position()
+        trade = self.place(p, LimitOrder("BUY", 1, -3.5), ROLE_OPEN)
+        self.set_status(trade, "Inactive")
+        self.service.sync_from_ib(self.ib)  # a sync repeats the same terminal status
+        self.assertEqual(self.pm.get_position(p.position_id).status, "CANCELLED")
+
     def test_sync_registers_orders_that_survived_a_restart(self):
         p = self.new_position("strategy_restarted")
         trade = self.place(p, LimitOrder("SELL", 1, 1.0), ROLE_TAKE_PROFIT)

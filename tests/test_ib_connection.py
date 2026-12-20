@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 from eventkit import Event
@@ -49,16 +50,89 @@ class TestIBConnectionManager(unittest.IsolatedAsyncioTestCase):
         mock_ib.connectAsync.assert_awaited_once()
 
     @patch("framework.ib_connection.IB")
-    async def test_connect_failure_resets_state(self, mock_ib_class):
+    async def test_first_connect_retries_until_gateway_is_up(self, mock_ib_class):
         mock_ib = MagicMock()
-        mock_ib.connectAsync = AsyncMock(side_effect=ConnectionRefusedError("Connection refused"))
+        mock_ib.connectAsync = AsyncMock(
+            side_effect=[ConnectionRefusedError("down"), TimeoutError("2FA pending"), None]
+        )
+        mock_ib.disconnectedEvent = Event()
+        mock_ib.isConnected.return_value = True
         mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(reconnect_initial_delay=0.01, reconnect_max_delay=0.02)
 
-        with self.assertRaises(ConnectionRefusedError):
-            await self.mgr.connect("127.0.0.1", 4001, 1)
+        ib = await mgr.connect("127.0.0.1", 4001, 1)
 
-        self.assertFalse(self.mgr.is_connected())
-        self.assertIsNone(self.mgr.get_connection())
+        self.assertIs(ib, mock_ib)
+        self.assertEqual(mock_ib.connectAsync.await_count, 3)  # 2 failures + success
+        mock_ib_class.assert_called_once()  # one IB object for all attempts
+        self.assertTrue(mgr.is_connected())
+        self.assertEqual(len(mock_ib.disconnectedEvent), 1)  # reconnect loop armed after the success
+
+    @patch("framework.ib_connection.IB")
+    async def test_first_connect_backoff_doubles_up_to_the_cap(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock(side_effect=[OSError("down")] * 4 + [None])
+        mock_ib.isConnected.return_value = True
+        mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(reconnect_initial_delay=5, reconnect_max_delay=12)
+
+        with patch("framework.ib_connection.asyncio.sleep", new=AsyncMock()) as sleep:
+            await mgr.connect("127.0.0.1", 4001, 1)
+
+        self.assertEqual([c.args[0] for c in sleep.await_args_list], [5, 10, 12, 12])
+
+    @patch("framework.ib_connection.IB")
+    async def test_concurrent_first_connects_share_one_attempt_loop(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock(side_effect=[OSError("down"), None])
+        mock_ib.isConnected.return_value = True
+        mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(reconnect_initial_delay=0.01)
+
+        ibs = await asyncio.gather(*(mgr.connect("127.0.0.1", 4001, 1) for _ in range(3)))
+
+        self.assertTrue(all(ib is mock_ib for ib in ibs))
+        self.assertEqual(mock_ib.connectAsync.await_count, 2)  # not 3 loops of attempts
+
+    @patch("framework.ib_connection.IB")
+    async def test_cancelling_the_first_connect_ends_the_wait_and_resets_state(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock(side_effect=ConnectionRefusedError("down"))
+        mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(reconnect_initial_delay=10)
+
+        task = asyncio.create_task(mgr.connect("127.0.0.1", 4001, 1))
+        await asyncio.sleep(0.05)  # first attempt failed, now sleeping before the retry
+        self.assertFalse(task.done())
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        self.assertFalse(mgr.is_connected())
+        self.assertIsNone(mgr.get_connection())
+        # the lock was released: a later connect starts from scratch
+        mock_ib.connectAsync = AsyncMock()
+        mock_ib.isConnected.return_value = True
+        self.assertIs(await mgr.connect("127.0.0.1", 4001, 1), mock_ib)
+
+    @patch("framework.ib_connection.IB")
+    async def test_disconnect_during_first_connect_wait_stops_the_retries(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock(side_effect=ConnectionRefusedError("down"))
+        mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(reconnect_initial_delay=0.01)
+
+        task = asyncio.create_task(mgr.connect("127.0.0.1", 4001, 1))
+        await asyncio.sleep(0.05)
+        task.cancel()  # BotManager.stop_bot cancels the bot task, then disconnect() runs
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        await mgr.disconnect()
+
+        attempts = mock_ib.connectAsync.await_count
+        await asyncio.sleep(0.05)
+        self.assertEqual(mock_ib.connectAsync.await_count, attempts)  # nothing keeps retrying
+        self.assertFalse(mgr.is_connected())
 
     @patch("framework.ib_connection.IB")
     async def test_disconnect(self, mock_ib_class):

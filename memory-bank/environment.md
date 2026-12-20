@@ -51,7 +51,7 @@ The `twsapi/` (IB's API installer, ~112 MB) was deleted from the working tree an
 python -m venv venv && pip install -r requirements.txt pytest
 
 python trading_bot_farm.py --config config/live            # run an instance
-python -m pytest tests -q                                  # 179 passed; unittest also works
+python -m pytest tests -q                                  # 206 passed; unittest also works
 python show_db.py data/live_positions.db                   # inspect a database
 python db_tool.py export data/live_positions.db out.json.gz
 python db_tool.py import data/live_positions.db out.json.gz --dry-run

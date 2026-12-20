@@ -235,3 +235,7 @@ takeprofit_factor: 0.5
      python show_db.py data/live_positions.db
      ```
 
+5. **Connection Loss**:
+   - A Gateway restart or dropped connection is handled by the framework's reconnect loop ([shared_connection.md](shared_connection.md)); the bot keeps running.
+   - If the connection is down at an entry time, the bot waits up to 5 minutes for it; after that the entry is skipped. If it drops while the mid prices are sampled, the entry is skipped as well.
+   - If it drops while an entry order is being chased, the bot waits for the reconnect, looks the order up again and continues (or stops if IB reports it filled or no longer knows it). The chase has a deadline (`price_adjustment_wait_seconds` × (`max_price_adjustments` + 1) plus 15 s): if the connection returns after it and the order is still working, the order is cancelled instead of chased, so a long outage never resumes with a stale price. A fill is always honoured. While the connection is down the order stays working at its last price. Bracket orders are placed after the connection is back. If IB reports a fill without a price, no bracket orders are placed and a `CRITICAL` line is logged: protect that position by hand.

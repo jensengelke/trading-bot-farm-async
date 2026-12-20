@@ -550,6 +550,13 @@ class OrderService:
             "avg_fill_price": _price_or_none(status.avgFillPrice),
         })
 
+        # The disconnect cancelled the position (see _apply_final_status) but IB replayed the
+        # order as working after the reconnect: the entry is pending again.
+        if stored["role"] == ROLE_OPEN and status.status not in OrderStatus.DoneStates:
+            position = self.position_manager.get_position(stored["position_id"])
+            if position is not None and position.status == "CANCELLED":
+                self._set_position_status(position.position_id, "ENTRY_PENDING")
+
         # Partial fill notification
         if 0 < status.filled < trade.order.totalQuantity and status.status not in OrderStatus.DoneStates:
             for listener in self._on_partial_fill_listeners:
@@ -570,7 +577,12 @@ class OrderService:
         filled = float(status.filled)
         when = self._last_fill_time(trade) or _utc_now()
 
-        if role == ROLE_OPEN and position.status in ("ENTRY_PENDING", "PENDING"):
+        # CANCELLED is included on purpose: a socket drop makes ib_async mark every working
+        # order Inactive, which lands here as a cancel. IB replays the order after the
+        # reconnect, so a later fill must still open the position.
+        if role == ROLE_OPEN and position.status in ("ENTRY_PENDING", "PENDING", "CANCELLED"):
+            if position.status == "CANCELLED" and filled <= 0:
+                return
             if filled > 0:
                 position.status = "OPEN"
                 position.quantity = int(filled)

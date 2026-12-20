@@ -26,6 +26,16 @@ except ImportError:
     from .config import StrategyBotConfig, StrategyLegConfig
 
 
+# Poll interval while waiting for the shared connection to come back.
+CONNECTION_POLL_SECONDS = 1.0
+# At an entry time the bot waits this long for a down connection (Gateway restart, 2FA) before it
+# skips the entry. Prices and conditions are evaluated after the wait, so a short delay is harmless.
+ENTRY_CONNECTION_WAIT_SECONDS = 300.0
+# Slack on top of the planned chase length (wait * (adjustments + 1)) before a still-working order
+# is cancelled instead of chased further (covers a short reconnect during a normal chase).
+CHASE_DEADLINE_GRACE_SECONDS = 15.0
+
+
 @trace_all_methods
 class Bot(BotBase):
     """
@@ -238,6 +248,13 @@ class Bot(BotBase):
         Execute the main trading logic: get option chain, select strikes, monitor prices, place order.
         """
         assert self.ib is not None, "IB connection is not initialized"
+        
+        if not await self._wait_for_connection(ENTRY_CONNECTION_WAIT_SECONDS):
+            self.logger.error(
+                f"IB connection is down at entry time (waited {ENTRY_CONNECTION_WAIT_SECONDS:g}s): "
+                "skipping this entry"
+            )
+            return
         
         try:
             # Step 1: Get and qualify underlying contract
@@ -715,6 +732,11 @@ class Bot(BotBase):
             start_time = asyncio.get_event_loop().time()
             
             while (asyncio.get_event_loop().time() - start_time) < monitoring_period:
+                # A dropped connection freezes the tickers: do not trade on stale prices
+                if not self.ib.isConnected():
+                    self.logger.error("IB connection lost while monitoring mid prices: skipping this entry")
+                    return None
+                
                 # Calculate combo mid price
                 combo_mid = 0.0
                 valid = True
@@ -900,7 +922,11 @@ class Bot(BotBase):
                 self.ib, position.position_id, combo, order, ROLE_OPEN
             )
             
-            # Monitor for fill with price adjustments
+            # Monitor for fill with price adjustments. After a long outage the chase must not
+            # resume with a stale price: past this deadline a working order is cancelled instead.
+            chase_deadline = (
+                self._chase_clock() + wait_seconds * (max_adjustments + 1) + CHASE_DEADLINE_GRACE_SECONDS
+            )
             adjustments_made = 0
             current_limit = limit_price
             initial_limit = limit_price  # Store initial limit for calculating adjustments
@@ -909,10 +935,22 @@ class Bot(BotBase):
                 # Wait for fill
                 await asyncio.sleep(wait_seconds)
                 
+                # A dropped connection ends this Trade (ib_async marks it Inactive); after the
+                # reconnect IB replays a working order as a new Trade, so look it up again
+                refreshed = await self._current_trade(trade)
+                if refreshed is None:
+                    break
+                trade = refreshed
+                
                 # Check order status
                 if trade.orderStatus.status in OrderStatus.DoneStates:
                     if trade.orderStatus.status != "Filled":
                         self.logger.warning(f"Order is in terminal state '{trade.orderStatus.status}', aborting adjustments.")
+                    break
+                
+                if self._chase_clock() > chase_deadline:
+                    self.logger.warning("Chase deadline passed (connection was down) - cancelling order")
+                    self.order_service.cancel_order(self.ib, trade)
                     break
                 
                 # If not filled and we can still adjust, adjust price by minTick
@@ -948,15 +986,76 @@ class Bot(BotBase):
             final_status = trade.orderStatus.status
             if final_status == "Filled":
                 fill_price = trade.orderStatus.avgFillPrice
+                if not fill_price:
+                    # IB reports an order that filled while the connection was down without a price
+                    self.logger.critical(
+                        f"Order {trade.order.orderRef} is filled but its fill price is unknown: "
+                        "bracket orders NOT placed, protect the position manually"
+                    )
+                    return
                 self.logger.info(f"Order filled at {fill_price:.2f}")
                 
-                # Place bracket orders if configured
+                # Place bracket orders if configured (a connection loss now would lose them)
+                await self._wait_for_connection()
                 await self._place_bracket_orders(combo, num_contracts, fill_price, min_tick)
             else:
                 self.logger.warning(f"Order not filled - final status: {final_status}")
             
         except Exception as e:
             self.logger.error(f"Error placing strategy order: {e}", exc_info=True)
+    
+    def _chase_clock(self) -> float:
+        """Monotonic seconds, used for the chase deadline."""
+        return asyncio.get_running_loop().time()
+    
+    async def _wait_for_connection(self, timeout: Optional[float] = None) -> bool:
+        """
+        Wait until the shared IB connection is up again and fully synced.
+        
+        The reconnect loop of the framework owns reconnecting; this only waits for it.
+        
+        Args:
+            timeout: Seconds to wait, or None to wait until the connection is back
+            
+        Returns:
+            True when connected, False on timeout or when the bot is stopping
+        """
+        waited = 0.0
+        while not self._stop_requested:
+            if self.ib_connection_manager.is_connected():
+                return True
+            if timeout is not None and waited >= timeout:
+                return False
+            if waited == 0.0:
+                self.logger.warning("IB connection is down, waiting for the reconnect")
+            await asyncio.sleep(CONNECTION_POLL_SECONDS)
+            waited += CONNECTION_POLL_SECONDS
+        return False
+    
+    async def _current_trade(self, trade: Trade) -> Optional[Trade]:
+        """
+        Return the live Trade of an order, waiting for the connection if it is down.
+        
+        Returns:
+            The Trade currently known to IB under the same orderRef (the same object when the
+            connection never dropped), or None if the bot is stopping or IB does not know the order
+        """
+        if not await self._wait_for_connection():
+            return None
+        assert self.ib is not None, "IB connection is not initialized"
+        order_ref = trade.order.orderRef
+        for candidate in self.ib.trades():
+            if candidate.order.orderRef == order_ref:
+                if candidate is not trade:
+                    self.logger.info(
+                        f"Order {order_ref} re-attached after reconnect: {candidate.orderStatus.status}"
+                    )
+                return candidate
+        self.logger.error(
+            f"Order {order_ref} is unknown to IB after the reconnect (last status "
+            f"'{trade.orderStatus.status}'); check the account manually"
+        )
+        return None
     
     async def _place_bracket_orders(self, combo: Contract, quantity: int, fill_price: float, min_tick: float) -> None:
         """

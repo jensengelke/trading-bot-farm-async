@@ -16,8 +16,10 @@ class IBConnectionManager:
     Manages a shared IB connection for all bots.
     
     Ensures only one connection is created and shared across all bot instances.
-    When the connection drops (for example Gateway restarts), a background loop
-    reconnects the same ``IB`` object with exponential backoff, so the ``self.ib``
+    The first ``connect()`` waits for Gateway: while it refuses the connection (not started,
+    or waiting for 2FA) it retries with exponential backoff until it succeeds or the farm
+    shuts down. When the connection drops later (for example Gateway restarts), a background
+    loop reconnects the same ``IB`` object with the same backoff, so the ``self.ib``
     reference every bot holds stays valid. The farm never starts or stops Gateway.
     Components that must restore state after a reconnect subscribe to
     ``ib.connectedEvent``, which ``ib_async`` emits after each successful connect.
@@ -49,6 +51,10 @@ class IBConnectionManager:
     async def connect(self, host: str, port: int, client_id: int) -> IB:
         """
         Get or create the shared IB connection.
+
+        If Gateway is not reachable yet, waits and retries (5 s, doubling to 60 s) until it is.
+        The caller holds the connection lock meanwhile, so every other bot waits on the same
+        single attempt loop. Cancelling the caller (bot or farm shutdown) ends the wait.
         
         Args:
             host: IB Gateway/TWS host address
@@ -59,7 +65,7 @@ class IBConnectionManager:
             Shared IB connection instance
             
         Raises:
-            Exception: If connection fails
+            Exception: If the connection fails while the manager is closing
         """
         async with self._connection_lock:
             self._closing = False
@@ -80,13 +86,30 @@ class IBConnectionManager:
             else:
                 self._logger.info(f"Reconnecting IB connection to {host}:{port} with client_id={client_id}")
             
+            # Remember the target before the first attempt: a drop right after it needs it
+            self._host = host
+            self._port = port
+            self._client_id = client_id
+
+            delay = self._reconnect_initial_delay
+            attempt = 0
             try:
-                await self._ib.connectAsync(host, port, clientId=client_id)
+                while True:
+                    attempt += 1
+                    try:
+                        await self._ib.connectAsync(host, port, clientId=client_id)
+                        break
+                    except Exception as e:
+                        if self._closing:
+                            raise
+                        self._logger.warning(
+                            f"Gateway at {host}:{port} not reachable (attempt {attempt}: {e!r}); "
+                            f"waiting {delay:g}s and retrying"
+                        )
+                        await asyncio.sleep(delay)
+                        delay = min(delay * 2, self._reconnect_max_delay)
                 
                 self._connected = True
-                self._host = host
-                self._port = port
-                self._client_id = client_id
                 
                 # Register global error handler if not already registered
                 if not self._error_handler_registered:
@@ -98,10 +121,16 @@ class IBConnectionManager:
                     self._ib.disconnectedEvent += self._on_disconnected
                     self._disconnect_handler_registered = True
                 
-                self._logger.info(f"Successfully connected to IB at {host}:{port}")
+                self._logger.info(
+                    f"Successfully connected to IB at {host}:{port} after {attempt} attempt(s)"
+                )
                 return self._ib
-            except Exception as e:
-                self._logger.error(f"Failed to connect to IB: {e}", exc_info=True)
+            except BaseException as e:
+                # Failed (manager closing) or cancelled while waiting for Gateway
+                if isinstance(e, asyncio.CancelledError):
+                    self._logger.info("Waiting for Gateway cancelled")
+                else:
+                    self._logger.error(f"Failed to connect to IB: {e!r}")
                 self._connected = False
                 if created:
                     self._ib = None

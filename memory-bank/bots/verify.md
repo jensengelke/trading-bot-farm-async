@@ -14,3 +14,4 @@ Connectivity and market data check. Runs once and ends; not a trading bot. Used 
 
 - Option chain lookup uses the qualified `underlyingConId` (not 0) and `futFopExchange=""`; `0` caused IB warning 321 and a hang.
 - `BotManager` runs `start()` once as a task; nothing restarts a bot whose `start()` returned.
+- **One-shot by design (decided 2026-12-20).** It checks that the connection and market data subscriptions work after a framework start; it does not need to survive a Gateway restart and has no reconnect handling. A connection loss during its run fails the request (`reqHistoricalDataAsync` raises, the error is logged and `start()` ends with it); run it again by restarting the farm. At farm start it waits for Gateway like every bot (`IBConnectionManager.connect()` retries the first connect), so its checks run once Gateway is logged in.
