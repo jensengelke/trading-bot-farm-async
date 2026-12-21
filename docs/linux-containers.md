@@ -33,6 +33,7 @@ Status: **verified up to the login screen only.** The image pulls and starts und
 - [`deploy/probe-gateway.py`](../deploy/probe-gateway.py): the **health probe** (see "Gateway probe" below). Exit 0 healthy, 1 failed.
 - [`deploy/systemd/ib-gateway-probe@.service`](../deploy/systemd/ib-gateway-probe@.service) and [`.timer`](../deploy/systemd/ib-gateway-probe@.timer): run the probe every 5 minutes, one instance per Gateway port (`ib-gateway-probe@4001`).
 - [`bots/gateway_monitor/`](../bots/gateway_monitor): the **monitor** bot (see "Gateway monitor"): Telegram messages for connection events, half-dead detection, container restart after a grace window (default 5 min). Runs inside the farm.
+- [`deploy/systemd/ib-gateway-weekly-stop.{service,timer}`](../deploy/systemd) and [`ib-gateway-weekly-start.{service,timer}`](../deploy/systemd), [`deploy/weekly-gateway-start.sh`](../deploy/weekly-gateway-start.sh), [`deploy/notify-telegram.py`](../deploy/notify-telegram.py): the **weekly stop and start** (see "Weekly stop and start").
 
 Secrets live only in Podman secrets (password) and in `~/.config/ib-gateway/*.env` (user id, mode 600), never in the repository. Type them yourself; do not paste them into a chat or an AI agent's terminal.
 
@@ -323,10 +324,50 @@ Install: nothing beyond `config/<instance>/gateway_monitor.yaml`. The farm user 
 
 The probe script and timer above stay as a manual tool (for example after a laptop resume). The bot does not check the account summary: on the shared connection that request would clear the cache `account_service.py` reads, and the SPX lookup is the check that timed out in the half-dead state. Tested 2026-12-20 on `live-read` with a real forced half-dead state: `podman pause ib-gateway-live-read` at 17:03:47 (farm and monitor kept running). Half-dead detected 17:04:54 (SPX lookup unanswered, 2 tries, about 70 s after the pause), warning sent; "still half-dead" probes at 17:06:44 and 17:08:35 sent nothing more; at 17:10:25 (331 s: the last probe ran past the 300 s window) "restarting now" was sent and `systemctl --user restart ib-gateway-live-read.service` ran; the farm logged the disconnect; 2FA dialog 17:10:32, login completed 17:11:05, farm reconnected 17:11:12 (connect message; its first send hit "Connection reset by peer" and went out on the client's retry), probe passes again. All Telegram messages arrived. Pause/unpause is the repeatable way to force the state; short laptop sleeps (about 3 min) did not cause it.
 
+## Weekly stop and start
+
+Goal: the Gateways run all week, are stopped on purpose shortly before IB expires the session, and are started again on Sunday at noon with a Telegram warning that a 2FA approval is coming. In between, the connection is down but the farm keeps running and reconnects by itself.
+
+| When | What | Unit |
+|---|---|---|
+| Sunday 00:30 `America/New_York` (06:30 Berlin; 05:30 for the few weeks when only the US is on summer time) | `systemctl --user stop ib-gateway-live ib-gateway-live-read`, 30 min before IB's session expiry (about 01:00 ET) | `ib-gateway-weekly-stop.timer` |
+| Sunday 12:00 `Europe/Berlin` | Telegram notice, then `deploy/start-gateways.sh live-read live` (one at a time, 2 phone prompts), then a Telegram "done" or "FAILED" message | `ib-gateway-weekly-start.timer` |
+
+Why this shape:
+
+- **Between stop and start the API stays closed for about 5.5 hours.** From Monday to Saturday plus Sunday after 12:00 the Gateways are up, so account balance queries and analytic bots work over most of the weekend. The farm sees a normal disconnect (`gateway_monitor` sends "connection dropped") and retries 5 s doubling to 60 s.
+- **The stop is a plain `systemctl stop`.** The Quadlet units have `Restart=always`, which does not restart after an explicit stop, so they stay down until the start unit runs. The stopped units show `failed` in `systemctl --user status` (Gateway exits with status 1 on SIGTERM); this is harmless. Orders working at IB (GTC protective orders) stay on IB's book. A stop **always** costs the next start a 2FA approval (`autorestart file not found`), which is the point: the weekly approval happens when you expect it.
+- **The time zones are in the timers.** `OnCalendar=Sun 00:30 America/New_York` and `Sun 12:00 Europe/Berlin` are evaluated by systemd in those zones, so both DST changes are followed (check with `systemd-analyze calendar "Sun 00:30 America/New_York"`).
+- **No `Persistent=`.** If the machine was off at the trigger, nothing fires late. Start by hand with `deploy/weekly-gateway-start.sh` (or `deploy/start-gateways.sh`).
+- **The farm is not touched** by either unit. The first start of a farm while a Gateway is down also waits (see "Open points"). If you approve nothing, `start-gateways.sh` stops that instance after `LOGIN_TIMEOUT` (600 s), does not start the next one, and the Telegram message says "FAILED" with the command to start by hand.
+- **Telegram:** `deploy/notify-telegram.py` loads `config/live/.secret-config.yaml` like the farm (override with `NOTIFY_CONFIG=config/live-read`) and sends plain text. It never prints the credentials. A failed send is logged and does not stop the start.
+
+Install (the repository copies keep `%h/trading-bot-farm-async` in the start service; adapt it when the repository is somewhere else, like `~/git/trading-bot-farm-async`):
+
+```bash
+mkdir -p ~/.config/systemd/user      # or ~/.local/share/systemd/user if the first is not writable
+cp deploy/systemd/ib-gateway-weekly-* ~/.config/systemd/user/
+# edit ExecStart in ib-gateway-weekly-start.service if the repository path differs
+systemctl --user daemon-reload
+
+# practice run, any time (stops and restarts both Gateways, needs 2 approvals):
+systemctl --user start ib-gateway-weekly-stop.service
+systemctl --user start --no-block ib-gateway-weekly-start.service
+journalctl --user -u ib-gateway-weekly-start -f
+
+# go live:
+systemctl --user enable --now ib-gateway-weekly-stop.timer ib-gateway-weekly-start.timer
+systemctl --user list-timers 'ib-gateway-weekly-*'
+```
+
+`enable --now` of a timer starts only the timer, not the service. With `loginctl enable-linger` (already needed above) the timers run without a login session. On a laptop or WSL2 the VM must be awake at both times: a sleeping machine misses them.
+
+**Practice run, 2026-12-21 (Monday, dev machine, units installed in `~/.local/share/systemd/user`, timers not enabled):** a `live-read` farm (`trading_bot_farm.py --config config/live-read`, read-only) was started against a logged-in `live-read` Gateway. At 09:31:05 `ib-gateway-weekly-stop.service` stopped both containers in under a second; the farm logged `IBKR connection dropped` and kept running. At 09:31:53 `ib-gateway-weekly-start.service` ran: `live-read` logged in, then `live`, both after one approval each (35 s in total), `deploy/check-gateways.py` reported `OK` for both ports, and the farm logged `IBKR connection established` at 09:32:24 without a restart. Telegram: the notifier reported success for both messages (no "not sent" in the journal); the messages themselves were not looked at on the phone by the agent. **Not covered:** the `live` farm (only the `live-read` farm ran), the timers firing by themselves, a missed approval, and the real Sunday. A first attempt that started the farm with `nohup ... &` inside an agent tool call was killed when that call ended (no farm log of a disconnect), so it proved nothing; run the farm under systemd or a real terminal for such tests.
+
 ## Open points
 
 - **Farm side:** the farm no longer starts or stops Gateway (IBC/Watchdog start and stop code and config removed). Gateway runs in Podman containers. After a Gateway restart the farm reconnects by itself: `IBConnectionManager` retries `connectAsync` on the same `IB` object (5 s, doubling to 60 s, never giving up) and the order, market data and Telegram state is restored on `connectedEvent` (see [`shared_connection.md`](shared_connection.md)). Unit-tested, and smoke-tested against `live-read` by dropping the client socket (2026-12-20); the reconnect was also seen across a real IBC auto-restart on `live` (see [`todo.md`](todo.md) item 1). A Gateway that lost its IB session but keeps the API socket open (seen after the host slept) is not detected by the farm; the `gateway_monitor` bot detects it and restarts the container (one 2FA prompt, as the manual restart needed). The **first** connect at farm start waits as well (same backoff, no time limit): the farm may be started while Gateway is still starting or waiting for the 2FA approval, and every bot starts once Gateway accepts the connection. Checked 2026-12-20 against `live-read` with a forwarder that opened after 12 s.
-- **Farm under systemd:** [`todo.md`](todo.md) item 2, ordering `After=ib-gateway-live.service`. The Gateway being "started" does not mean it is logged in, but the farm waits for it itself, so no port-wait script is needed. Keep `Restart=on-failure` for crashes only. Weekly routine (decided 2026-12-20): restart everything together once a week (the 2FA is needed then anyway); start the Gateway units first, then the farm, and approve the 2FA while the farm waits. The `gateway_monitor` bot is no help for a Gateway that is down at farm start (it connects after the first connect); a down container is a systemd matter (`Restart=always` in the Quadlet units).
+- **Farm under systemd:** [`todo.md`](todo.md) item 2, ordering `After=ib-gateway-live.service`. The Gateway being "started" does not mean it is logged in, but the farm waits for it itself, so no port-wait script is needed. Keep `Restart=on-failure` for crashes only. Weekly routine: since 2026-12-21 the Gateways are stopped and started by the timers in "Weekly stop and start" and the farm keeps running through the gap and reconnects (the earlier plan to restart the farm together with the Gateways is not needed for that; a farm *start* while a Gateway is down still waits). The `gateway_monitor` bot is no help for a Gateway that is down at farm start (it connects after the first connect); a down container is a systemd matter (`Restart=always` in the Quadlet units).
 - **Restart time:** `AUTO_RESTART_TIME` in the units is `07:01 AM` in `America/New_York`, copied from `gateway_restart_time` in the existing secret configs. Check it against your Gateway's "Lock and Exit" setting.
 - **Health check side effect:** a container restart is a cold start of Gateway, but IBC reads the `autorestart` file from the mounted settings directory. **Measured 2026-12-20: every start after a clean container stop (`systemctl stop/restart`, SIGTERM) logged `autorestart file not found: full authentication will be required` and needed 2FA (5 of 5 starts).** Only the in-container auto-restart at `AUTO_RESTART_TIME` found the file and skipped 2FA (2 of 2). A kill by the health check (`HealthOnFailure=kill`, SIGKILL) was not tested, so assume it costs one 2FA approval too until proven otherwise.
 - **Logs:** Gateway's `launcher.log` lands in the settings mount; IBC logs go to the container's stdout (`journalctl --user -u ib-gateway-live`).

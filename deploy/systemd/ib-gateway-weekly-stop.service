@@ -1,0 +1,11 @@
+[Unit]
+Description=Stop the IB Gateway containers 30 min before IB's weekly session expiry (Sunday 01:00 ET)
+# Triggered by ib-gateway-weekly-stop.timer. A plain "systemctl stop" is not a failure for the
+# Quadlet units (Restart=always only restarts a container that died by itself), so they stay down
+# until ib-gateway-weekly-start.service starts them. Orders working at IB stay on IB's book.
+
+[Service]
+Type=oneshot
+# Each container gets StopTimeout=30 s; both are stopped in one command.
+ExecStart=/usr/bin/systemctl --user stop ib-gateway-live.service ib-gateway-live-read.service
+TimeoutStartSec=120

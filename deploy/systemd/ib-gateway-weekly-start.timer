@@ -1,0 +1,14 @@
+# Sunday 12:00 Berlin time. IB has expired the session by then (about 01:00 ET = 07:00 Berlin),
+# so the start is a full login with 2FA. The farm reconnects by itself.
+# No Persistent=: if the machine was off at noon, do not send surprise 2FA prompts later; start by
+# hand with deploy/weekly-gateway-start.sh.
+
+[Unit]
+Description=Weekly start of the IB Gateway containers (Sunday 12:00 Europe/Berlin)
+
+[Timer]
+OnCalendar=Sun 12:00 Europe/Berlin
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

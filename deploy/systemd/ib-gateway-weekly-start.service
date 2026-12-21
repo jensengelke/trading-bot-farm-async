@@ -1,0 +1,12 @@
+[Unit]
+Description=Start the IB Gateway containers for the new IB week and announce the 2FA prompts
+# Triggered by ib-gateway-weekly-start.timer. Sends a Telegram message first, then starts the
+# containers one at a time; each start needs an approval on the phone (deploy/start-gateways.sh).
+
+[Service]
+Type=oneshot
+# ADAPT: path of the repository on the target machine. The script finds .venv and the Telegram
+# credentials (config/live/.secret-config.yaml) relative to itself.
+ExecStart=%h/trading-bot-farm-async/deploy/weekly-gateway-start.sh
+# 2 instances x LOGIN_TIMEOUT (600 s) plus the start itself.
+TimeoutStartSec=1500

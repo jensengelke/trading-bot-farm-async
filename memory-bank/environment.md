@@ -31,7 +31,7 @@ Secret config sections:
 | | Today | Planned |
 |---|---|---|
 | Runs on | Windows server (production), WSL2 Linux (development, no IB Gateway) | Linux: farm native under systemd, Gateway + IBC in rootless Podman containers (Quadlet) |
-| IB Gateway | Windows install `C:/Jts`, version 1050, bundled JRE | Container image `ghcr.io/gnzsnz/ib-gateway:10.50.1l` (not yet run with a real login), see [`docs/linux-containers.md`](../docs/linux-containers.md) |
+| IB Gateway | Windows install `C:/Jts`, version 1050, bundled JRE | Container image `ghcr.io/gnzsnz/ib-gateway:10.50.1l` (both instances run with real logins; weekly stop Sunday 00:30 ET and start Sunday 12:00 Berlin by systemd timers, see [`docs/linux-containers.md`](../docs/linux-containers.md)) |
 | IBC | `C:/IBC` | IBC 3.24.2 inside that image (IBC archived 2026-09-01) |
 | Python | 3.12 target; test suite also passes on 3.14 | |
 
@@ -51,7 +51,7 @@ The `twsapi/` (IB's API installer, ~112 MB) was deleted from the working tree an
 python -m venv venv && pip install -r requirements.txt pytest
 
 python trading_bot_farm.py --config config/live            # run an instance
-python -m pytest tests -q                                  # 206 passed; unittest also works
+python -m pytest tests -q                                  # 210 passed; unittest also works
 python show_db.py data/live_positions.db                   # inspect a database
 python db_tool.py export data/live_positions.db out.json.gz
 python db_tool.py import data/live_positions.db out.json.gz --dry-run

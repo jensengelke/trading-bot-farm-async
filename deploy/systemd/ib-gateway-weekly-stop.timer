@@ -1,0 +1,14 @@
+# Sunday 00:30 New York time = 30 min before IB expires the session (about 01:00 ET).
+# systemd applies the time zone itself, so the Berlin wall clock follows both DST changes
+# (06:30 Berlin most of the year, 05:30 in the few weeks in March and Oct/Nov when only the US has DST).
+# No Persistent=: a missed stop (machine was off) must not fire later on its own.
+
+[Unit]
+Description=Weekly stop of the IB Gateway containers (Sunday 00:30 America/New_York)
+
+[Timer]
+OnCalendar=Sun 00:30 America/New_York
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

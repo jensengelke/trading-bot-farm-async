@@ -12,13 +12,11 @@ Open work, roughly in priority order. Only open items are listed; finished work 
 
 ### Still to prove
 
-- [ ] **Sunday session expiry.** The Gateways were cold-started on 2026-12-20, so the first expiry is Sunday 2026-12-27, about 01:00 ET. Then check the journal of both units (`journalctl --user -u ib-gateway-<instance>`): `autorestart file found` on Monday to Saturday at the real `AUTO_RESTART_TIME` (07:01 AM New York), `full authentication will be required` plus one 2FA prompt after the expiry, and what IBC does if nobody approves it (`TWOFA_TIMEOUT_ACTION=restart` repeats the prompt). Check `live-read` as well as `live`, and that the two `autorestart` files do not clash.
+- [ ] **Weekly stop/start timers, first real Sunday.** The timers are written and rehearsed on 2026-12-21 ([`linux-containers.md`](linux-containers.md), "Weekly stop and start") but **not enabled yet**: `systemctl --user enable --now ib-gateway-weekly-stop.timer ib-gateway-weekly-start.timer`. First real run: Sunday 2026-12-27 (stop 06:30 CET, start 12:00 CET; the Gateways were cold-started on 2026-12-20). Then check: both stop at 00:30 ET without error, the Telegram notice arrives before the first prompt, both approvals work, the farm reconnects (`live` too, only `live-read` was rehearsed). Also check the journal of both units: `autorestart file found` on Monday to Saturday at the real `AUTO_RESTART_TIME` (07:01 AM New York) and `full authentication will be required` after the Sunday start. Do the two `autorestart` files clash? What happens if nobody approves (`start-gateways.sh` stops that instance after `LOGIN_TIMEOUT`, the second one is not started)?
 - [ ] **Cold start with 2FA while the farm waits** (farm started first, container started and approved afterwards). The wait itself is checked through a delayed forwarder only.
 - [ ] **A real Gateway restart with a working order** (`strategy` bot): fill during the outage, and the SPX option order (IB error 201: product verification in Client Portal).
 - [ ] **Connection state and alerts:** expose `connected`, last connect time and last disconnect reason; log stable tokens. The `gateway_monitor` bot reports drops, connects and a half-dead Gateway, but it starts after the first connect, so a farm that waits for a Gateway at start (2FA pending) is only visible in the log. Decide how you learn that 2FA is pending.
 - [ ] **Half-dead Gateway after a real laptop sleep.** Sleep (WSL2 VM freeze) is not an outage the Gateway notices: on 2026-12-20 `live` came back by itself without 2FA, but on 2026-12-19 `live-read` came back half-dead (socket open, contract lookups timed out, container "healthy"). The probe (`deploy/probe-gateway.py`) and the `gateway_monitor` bot (alert, then container restart after `grace_seconds`; one 2FA prompt) are done and verified with `podman pause`; not yet seen after a real sleep. Still to consider: a container health check that does the same, and a forced reconnect without a container restart. A real server must not sleep; on the laptop run the probe after every resume.
-- [ ] Optional: close Gateway down on Friday evening (`ClosedownAt` in IBC; check that the image exposes it) instead of running over the weekend.
-
 Dropped as superseded by the container setup: confirming the Watchdog cause in the logs (the code is gone), and a Windows Task Scheduler task for standalone IBC (Linux units replace it; reopen only if Windows must run Gateway again).
 
 ## 2. Run on Linux
@@ -40,7 +38,7 @@ Dropped as superseded by the container setup: confirming the Watchdog cause in t
 - [ ] Migrate data: stop on Windows, `python db_tool.py export data/live_positions.db out.json.gz`, import on Linux with `--dry-run` first.
 - [ ] Write the runbook: first start, the weekly routine (restart everything together once a week: Gateway units first, then the farm, approve the 2FA while the farm waits; decided 2026-12-20), upgrade of Gateway and IBC, backup and restore of `data/`.
 
-`python -m pytest tests -q` passes on Linux (206 passed).
+`python -m pytest tests -q` passes on Linux (210 passed).
 
 ### Container projects considered
 
