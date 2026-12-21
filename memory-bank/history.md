@@ -4,6 +4,7 @@ Completed work, newest first. One or two lines each. Details live in git history
 
 ## 2026-12
 
+- 2026-12-21: State reconciliation loop (`framework/reconciliation.py`): `PositionReconciler` compares virtual positions and legs with `ib.positions()`, detects expired legs (`CLOSED` or `PARTIALLY_EXPIRED`), detects manual broker closes, cancels orphan protective orders, and marks mismatches as `NEEDS_RECONCILIATION`. Integrated into `OrderService.sync_from_ib` and background loop; 12 new tests (252 total).
 - 2026-12-21: POSIX signal handling for graceful systemd shutdown in `trading_bot_farm.py` using `loop.add_signal_handler` for `SIGTERM` and `SIGINT` (with Windows fallback); 7 new tests (230 total).
 - 2026-12-21: Removed the tracked `ibc_config.ini` files from `config/live` and `config/live-read` (credentials remain in git history, rotation is a backlog item). `IBConnectionManager` got `connected`, `last_connected_at`, `last_disconnected_at`, `last_disconnect_reason`, stable `IB_CONNECTION state=...` log tokens and waiting listeners; `gateway_monitor` sends a Telegram message when the farm has waited 60 s for Gateway (2FA). 11 new tests.
 

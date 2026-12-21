@@ -28,6 +28,6 @@ Short on purpose. Finished work goes to [history.md](history.md) as one line. St
 ## Things to remember
 
 - `ibc_config.ini` files were removed from `config/live` and `config/live-read` (2026-12-21), but their credentials are still in git history (`4226a1f`). Do not print them; rotation is a backlog item.
-- Tests: `python -m pytest tests -q` gives 240 passed on `ib_async` 2.1.0. `python -m unittest discover -s tests` works too; the async tests are `IsolatedAsyncioTestCase`, so no pytest plugin is needed.
+- Tests: `python -m pytest tests -q` gives 252 passed on `ib_async` 2.1.0. `python -m unittest discover -s tests` works too; the async tests are `IsolatedAsyncioTestCase`, so no pytest plugin is needed.
 - Paths in config use forward slashes.
 - Exit conditions are prepared in the framework but not evaluated by any bot yet; the `optionomega` bot is a skeleton.

@@ -90,8 +90,8 @@ Code and configuration changes for the framework and bots:
 - [ ] **Complete OptionOmega bot**
   - Implement strike selection, combo building, entry chase, broker exits, and deadline close (see [`docs/optionomega.md`](optionomega.md) and [`memory-bank/bots/optionomega.md`](../memory-bank/bots/optionomega.md)).
 
-- [ ] **State reconciliation loop**
-  - Implement periodic position reconciliation: compare virtual database positions with `ib.positions()`, handle manual broker-side closes, set `NEEDS_RECONCILIATION` / `PARTIALLY_EXPIRED`.
+- [x] **State reconciliation loop**
+  - Done: `PositionReconciler` (`framework/reconciliation.py`) compares virtual database positions and legs against `ib.positions()`, detects expired legs and updates position status (`CLOSED` or `PARTIALLY_EXPIRED`), detects manual broker-side closes, cancels orphan protective orders, and marks mismatches as `NEEDS_RECONCILIATION`. Integrated into `OrderService.sync_from_ib` and available as a periodic background loop (`start_reconciliation_loop`). Tests in `tests/test_reconciliation.py`.
 
 - [x] **Database summary view (`show_db.py`)**
   - Done: `python show_db.py data/<instance>_positions.db --summary` lists open (exposed) positions with their legs and signed net leg quantities (BUY positive, SELL negative, `ratio * position quantity`), plus the net quantity per contract over open legs. Opens the database read-only. Tests: `tests/test_show_db.py`.
