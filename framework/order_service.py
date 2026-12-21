@@ -31,6 +31,7 @@ from ib_async.order import OrderStatus
 from ib_async.util import UNSET_DOUBLE, dataclassNonDefaults
 
 from framework.position_manager import PositionManager, VirtualPosition
+from framework.reconciliation import PositionReconciler, ReconciliationSummary
 from framework.request_tracker import get_request_tracker
 
 
@@ -137,6 +138,7 @@ class OrderService:
         self._request_tracker = get_request_tracker()
         self._on_protection_rejected_listeners: List[Callable] = []
         self._on_partial_fill_listeners: List[Callable] = []
+        self.reconciler = PositionReconciler(self.position_manager, self, self.logger)
 
     def add_protection_rejected_listener(self, listener: Callable) -> None:
         """Register a callback for protective order rejections: callback(position_id, order_ref, error_code, error_message)."""
@@ -186,6 +188,8 @@ class OrderService:
                 ib.errorEvent -= self._on_error
                 ib.connectedEvent -= self._on_connected
                 self._attached_ib.remove(attached)
+        if not self._attached_ib:
+            self.stop_reconciliation_loop()
 
     def _on_connected(self) -> None:
         """
@@ -202,7 +206,8 @@ class OrderService:
     def sync_from_ib(self, ib: IB) -> None:
         """
         Persist status and executions that IB reported before the handlers were attached
-        (orders and executions replayed on connect are not delivered as live events).
+        (orders and executions replayed on connect are not delivered as live events)
+        and reconcile virtual positions with broker positions.
         """
         for trade in ib.trades():
             parts = parse_order_ref(trade.order.orderRef)
@@ -212,6 +217,24 @@ class OrderService:
             self._persist_status(trade)
             for fill in trade.fills:
                 self._persist_fill(trade, fill)
+        try:
+            self.reconcile_positions(ib)
+        except Exception as e:
+            self.logger.error(f"Error during position reconciliation in sync_from_ib: {e}", exc_info=True)
+
+    def reconcile_positions(
+        self, ib: IB, now_dt: Optional[datetime] = None
+    ) -> ReconciliationSummary:
+        """Reconcile virtual database positions against ib.positions()."""
+        return self.reconciler.reconcile(ib, now_dt=now_dt)
+
+    def start_reconciliation_loop(self, ib: IB, interval_seconds: float = 60.0) -> asyncio.Task:
+        """Start the periodic reconciliation background loop."""
+        return self.reconciler.start_loop(ib, interval_seconds=interval_seconds)
+
+    def stop_reconciliation_loop(self) -> None:
+        """Stop the periodic reconciliation background loop."""
+        self.reconciler.stop_loop()
 
     # ------------------------------------------------------------------
     # Positions

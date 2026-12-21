@@ -40,6 +40,7 @@ Completed work, newest first. One or two lines each. Details live in git history
 - `strategy` bot: delta strike search, SPX/SPXW handling, mid-price sampling and tick stepping, GTC bracket orders, shutdown that keeps brackets.
 - Entry condition evaluators (SMA, intraday move, VIX); exit condition `position_delta` implemented but not evaluated by any bot.
 - `show_db.py`, `db_tool.py`.
+- 2026-12-21: `show_db.py --summary` shows open positions with legs and net leg quantities (backlog item closed).
 - Multiple instances: `config/live` (port 4001) and `config/live-read` (port 4002), each with its own IB user and IBC ini.
 - Corrections to the old notes: the old "Next Steps" (state reconciliation, bracket execution fills, unit tests, alert webhooks) are partly done (fills and tests exist, Telegram alerts exist) or moved to the backlog (reconciliation).
 - 2026-12-21: Removed unused `FlexConfig` and the required `flex` config section (`ConfigModel` now has `connection`, `database`, `telegram`); `flex` removed from both `.secret-config.yaml` files.

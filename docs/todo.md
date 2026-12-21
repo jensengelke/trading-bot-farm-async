@@ -93,8 +93,8 @@ Code and configuration changes for the framework and bots:
 - [ ] **State reconciliation loop**
   - Implement periodic position reconciliation: compare virtual database positions with `ib.positions()`, handle manual broker-side closes, set `NEEDS_RECONCILIATION` / `PARTIALLY_EXPIRED`.
 
-- [ ] **Database summary view (`show_db.py`)**
-  - Add summary view showing open positions with legs and net leg quantities.
+- [x] **Database summary view (`show_db.py`)**
+  - Done: `python show_db.py data/<instance>_positions.db --summary` lists open (exposed) positions with their legs and signed net leg quantities (BUY positive, SELL negative, `ratio * position quantity`), plus the net quantity per contract over open legs. Opens the database read-only. Tests: `tests/test_show_db.py`.
 
 - [ ] **Support frozen data mode**
   - Add offline/replay data mode for testing strategy logic without a live Gateway.

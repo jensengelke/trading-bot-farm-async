@@ -93,5 +93,5 @@ Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 - Use `self.order_service` for every order. Do not write to the database from a bot except through `PositionManager`/`OrderService`.
 - Errors: override `_on_ib_error(self, reqId, errorCode, errorString, contract)`; the `ErrorDispatcher` calls it only for requests this bot tracked (`track_request(req_id)`). Untracked and system-level errors go to the system logger. Never subscribe to `ib.errorEvent` in a bot.
 - New condition type: subclass `EntryCondition` or `ExitCondition`, register it in the evaluator's `CONDITION_TYPES`, and add its Pydantic schema in `bots/strategy/config.py`.
-- Schema changes follow [`docs/schema/README.md`](../docs/schema/README.md). Inspect a database with `python show_db.py data/<instance>_positions.db`.
+- Schema changes follow [`docs/schema/README.md`](../docs/schema/README.md). Inspect a database with `python show_db.py data/<instance>_positions.db` (add `--summary` for open positions with legs and net leg quantities).
 - Full guide: [`docs/bot_implementation_guide.md`](../docs/bot_implementation_guide.md), [`docs/shared_connection.md`](../docs/shared_connection.md).

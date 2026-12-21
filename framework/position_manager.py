@@ -12,6 +12,8 @@ from typing import Optional, List, Dict, Any
 import logging
 
 from framework.db_schema import (
+    ALLOWED_LEG_STATUSES,
+    ALLOWED_POSITION_STATUSES,
     EXPOSED_POSITION_STATUSES,
     init_schema,
     register_bot_version,
@@ -310,6 +312,54 @@ class PositionManager:
             return [dict(row) for row in rows]
         finally:
             conn.close()
+
+    _LEG_UPDATABLE_COLUMNS = {
+        "con_id", "ratio", "action", "right", "strike", "expiry",
+        "last_trade_cutoff", "filled_quantity", "remaining_quantity", "status",
+    }
+
+    def update_leg(self, position_id: str, leg_id: str, **fields: Any) -> bool:
+        """
+        Update mutable columns of a position leg.
+        
+        Returns:
+            True if a row was updated, False otherwise
+        """
+        if "status" in fields and fields["status"] not in ALLOWED_LEG_STATUSES:
+            raise ValueError(f"Invalid leg status '{fields['status']}', expected one of {ALLOWED_LEG_STATUSES}")
+        invalid = set(fields) - self._LEG_UPDATABLE_COLUMNS
+        if invalid:
+            raise ValueError(f"Cannot update leg columns: {sorted(invalid)}")
+        if not fields:
+            return False
+        try:
+            assignments = ", ".join(f"{column} = ?" for column in fields)
+            values = list(fields.values()) + [utc_now(), position_id, leg_id]
+            conn = self._connect()
+            try:
+                cursor = conn.execute(
+                    f"UPDATE position_legs SET {assignments}, updated_at = ? WHERE position_id = ? AND leg_id = ?",
+                    values
+                )
+                conn.commit()
+                return cursor.rowcount == 1
+            finally:
+                conn.close()
+        except Exception as e:
+            self.logger.error(f"Error updating leg {leg_id} for position {position_id}: {e}", exc_info=True)
+            return False
+
+    def update_position_status(self, position_id: str, status: str, **fields: Any) -> bool:
+        """Update position status and optional fields."""
+        if status not in ALLOWED_POSITION_STATUSES:
+            raise ValueError(f"Invalid position status '{status}', expected one of {ALLOWED_POSITION_STATUSES}")
+        pos = self.get_position(position_id)
+        if pos is None:
+            return False
+        pos.status = status
+        for k, v in fields.items():
+            setattr(pos, k, v)
+        return self.update_position(pos)
 
     
     def get_open_positions(self, bot_id: Optional[str] = None) -> List[VirtualPosition]:
