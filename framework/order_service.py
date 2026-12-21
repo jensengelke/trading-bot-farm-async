@@ -24,7 +24,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from ib_async import IB, Contract, Order, Trade, Fill, CommissionReport
 from ib_async.order import OrderStatus
@@ -88,6 +88,34 @@ def _price_or_none(value: Optional[float]) -> Optional[float]:
     if value is None or value >= UNSET_DOUBLE:
         return None
     return float(value)
+
+
+def resolve_fill(trade: Trade) -> Tuple[float, Optional[float]]:
+    """
+    Return ``(filled quantity, average fill price)`` of a trade.
+
+    ``orderStatus`` is used when it carries the values. IB replays an order that filled while
+    the connection was down as ``Filled`` with ``filled=0`` and ``avgFillPrice=0``; the
+    executions in ``trade.fills`` are correct then. A combo (BAG) order is read from its BAG
+    execution rows only (the leg rows carry the leg prices); other orders from all rows.
+    The price is ``None`` when it is unknown.
+    """
+    status = trade.orderStatus
+    filled = float(status.filled or 0)
+    price = float(status.avgFillPrice) if status.avgFillPrice else None
+    if filled > 0 and price is not None:
+        return filled, price
+
+    rows = list(trade.fills)
+    if getattr(trade.contract, "secType", None) == "BAG":
+        rows = [f for f in rows if f.contract.secType == "BAG"]
+    shares = sum(float(f.execution.shares) for f in rows)
+    if shares > 0:
+        if filled <= 0:
+            filled = shares
+        if price is None:
+            price = sum(float(f.execution.price) * float(f.execution.shares) for f in rows) / shares
+    return filled, price
 
 
 class OrderService:
@@ -529,14 +557,16 @@ class OrderService:
             return
         self._last_status[order_ref] = signature
 
+        # A fill during an outage is replayed with filled=0 / avgFillPrice=0: use the executions
+        filled, avg_price = resolve_fill(trade)
         fields: Dict[str, Any] = {
             "status": status.status,
-            "filled_quantity": float(status.filled),
+            "filled_quantity": filled,
             "order_id": trade.order.orderId or stored["order_id"],
             "perm_id": status.permId or trade.order.permId or stored["perm_id"],
         }
-        if status.filled:
-            fields["avg_fill_price"] = float(status.avgFillPrice)
+        if filled and avg_price is not None:
+            fields["avg_fill_price"] = avg_price
         self.position_manager.update_order(order_ref, **fields)
 
         self.position_manager.record_order_event({
@@ -545,9 +575,9 @@ class OrderService:
             "bot_id": stored["bot_id"],
             "event_type": "status",
             "status": status.status,
-            "filled_quantity": float(status.filled),
+            "filled_quantity": filled,
             "remaining_quantity": float(status.remaining),
-            "avg_fill_price": _price_or_none(status.avgFillPrice),
+            "avg_fill_price": avg_price,
         })
 
         # The disconnect cancelled the position (see _apply_final_status) but IB replayed the
@@ -558,10 +588,10 @@ class OrderService:
                 self._set_position_status(position.position_id, "ENTRY_PENDING")
 
         # Partial fill notification
-        if 0 < status.filled < trade.order.totalQuantity and status.status not in OrderStatus.DoneStates:
+        if 0 < filled < trade.order.totalQuantity and status.status not in OrderStatus.DoneStates:
             for listener in self._on_partial_fill_listeners:
                 try:
-                    listener(stored["position_id"], order_ref, float(status.filled), float(status.avgFillPrice))
+                    listener(stored["position_id"], order_ref, filled, float(avg_price or 0.0))
                 except Exception as e:
                     self.logger.error(f"Error in partial fill listener: {e}", exc_info=True)
 
@@ -574,7 +604,7 @@ class OrderService:
         if position is None:
             return
         role = stored["role"]
-        filled = float(status.filled)
+        filled, avg_price = resolve_fill(trade)
         when = self._last_fill_time(trade) or _utc_now()
 
         # CANCELLED is included on purpose: a socket drop makes ib_async mark every working
@@ -586,7 +616,7 @@ class OrderService:
             if filled > 0:
                 position.status = "OPEN"
                 position.quantity = int(filled)
-                position.signed_entry_price = float(status.avgFillPrice)
+                position.signed_entry_price = avg_price
                 position.opening_fill_time = when
             else:
                 position.status = "CANCELLED"
@@ -594,7 +624,7 @@ class OrderService:
             self.logger.info(f"Virtual position {position.position_id} is now {position.status}")
         elif role in CLOSING_ROLES and position.status in ("OPEN", "EXIT_WORKING", "EXIT_CANCEL_PENDING") and status.status == "Filled":
             position.status = "CLOSED"
-            position.closing_fill_price = float(status.avgFillPrice)
+            position.closing_fill_price = avg_price
             position.closing_fill_time = when
             self.position_manager.update_position(position)
             self.logger.info(

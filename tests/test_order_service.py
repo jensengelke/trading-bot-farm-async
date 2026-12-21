@@ -21,7 +21,7 @@ from ib_async.order import LimitOrder, StopOrder
 
 from framework.order_service import (
     OrderService, ROLE_OPEN, ROLE_TAKE_PROFIT, ROLE_STOP_LOSS,
-    build_order_ref, parse_order_ref, is_protective_order_ref,
+    build_order_ref, parse_order_ref, is_protective_order_ref, resolve_fill,
 )
 from framework.db_schema import SCHEMA_VERSION, config_version_id
 from framework.position_manager import PositionManager
@@ -294,11 +294,88 @@ class TestPersistenceFromEvents(OrderServiceTestCase):
         self.assertEqual(self.pm.get_position(p.position_id).status, "OPEN")
         self.assertEqual(len(self.pm.get_fills_for_position(p.position_id)), 1)
 
+    def test_reconnect_sync_uses_the_executions_when_the_replayed_status_has_no_price(self):
+        """Seen on the real Gateway (2026-12-21): a fill during an outage is replayed as
+        Filled with filled=0 and avgFillPrice=0; the BAG and leg executions are correct."""
+        p = self.new_position()
+        trade = self.place(p, LimitOrder("BUY", 1, -0.25), ROLE_OPEN)
+        trade.orderStatus.status = "Filled"
+        trade.orderStatus.filled = 0.0
+        trade.orderStatus.avgFillPrice = 0.0
+        trade.orderStatus.permId = 5100
+        self.add_replayed_fills(trade)
+
+        self.ib.connectedEvent.emit()
+
+        position = self.pm.get_position(p.position_id)
+        self.assertEqual(position.status, "OPEN")
+        self.assertEqual(position.signed_entry_price, -0.22)
+        self.assertEqual(position.quantity, 1)
+        stored = self.pm.get_order(trade.order.orderRef)
+        self.assertEqual(stored["filled_quantity"], 1.0)
+        self.assertEqual(stored["avg_fill_price"], -0.22)
+        # combo row and both leg rows are persisted, one row per execution
+        self.assertEqual(len(self.pm.get_fills_for_position(p.position_id)), 3)
+
+    def add_replayed_fills(self, trade):
+        when = datetime(2026, 7, 2, 17, 0, tzinfo=timezone.utc)
+        for exec_id, sec_type, side, price in (
+            ("R1", "BAG", "BOT", -0.22), ("R2", "OPT", "BOT", 1.32), ("R3", "OPT", "SLD", 1.54),
+        ):
+            trade.fills.append(Fill(
+                Contract(conId=0, secType=sec_type, symbol="XSP"),
+                Execution(execId=exec_id, side=side, shares=1, price=price, cumQty=1, avgPrice=price,
+                          orderId=trade.order.orderId, permId=5100, orderRef=trade.order.orderRef),
+                CommissionReport(), when))
+
     def test_detach_stops_reconnect_sync(self):
         self.service.detach(self.ib)
         self.service.sync_from_ib = MagicMock()
         self.ib.connectedEvent.emit()
         self.service.sync_from_ib.assert_not_called()
+
+
+class TestResolveFill(OrderServiceTestCase):
+    def make_trade(self, sec_type="BAG", filled=0.0, avg=0.0):
+        trade = Trade(Contract(secType=sec_type, symbol="XSP"), LimitOrder("BUY", 1, -0.25),
+                      OrderStatus(status="Filled", filled=filled, avgFillPrice=avg))
+        return trade
+
+    def add_fill(self, trade, sec_type, shares, price, exec_id):
+        trade.fills.append(Fill(
+            Contract(secType=sec_type, symbol="XSP"),
+            Execution(execId=exec_id, shares=shares, price=price),
+            CommissionReport(), datetime(2026, 7, 2, 17, 0, tzinfo=timezone.utc)))
+
+    def test_order_status_wins_when_it_has_the_values(self):
+        trade = self.make_trade(filled=1, avg=-0.2)
+        self.add_fill(trade, "BAG", 1, -0.22, "A")
+        self.assertEqual(resolve_fill(trade), (1.0, -0.2))
+
+    def test_combo_reads_only_the_bag_execution_rows(self):
+        trade = self.make_trade()
+        self.add_fill(trade, "BAG", 1, -0.22, "A")
+        self.add_fill(trade, "OPT", 1, 1.32, "B")
+        self.add_fill(trade, "OPT", 1, 1.54, "C")
+        self.assertEqual(resolve_fill(trade), (1.0, -0.22))
+
+    def test_partial_executions_are_averaged_by_size(self):
+        trade = self.make_trade()
+        self.add_fill(trade, "BAG", 1, -0.20, "A")
+        self.add_fill(trade, "BAG", 3, -0.24, "B")
+        filled, price = resolve_fill(trade)
+        self.assertEqual(filled, 4.0)
+        self.assertAlmostEqual(price, -0.23)
+
+    def test_single_leg_order_reads_all_rows(self):
+        trade = self.make_trade(sec_type="OPT")
+        self.add_fill(trade, "OPT", 2, 1.5, "A")
+        self.assertEqual(resolve_fill(trade), (2.0, 1.5))
+
+    def test_unknown_price_stays_none(self):
+        self.assertEqual(resolve_fill(self.make_trade()), (0.0, None))
+        # status says filled but there is no price anywhere
+        self.assertEqual(resolve_fill(self.make_trade(filled=1)), (1.0, None))
 
 
 class TestShutdown(OrderServiceTestCase):

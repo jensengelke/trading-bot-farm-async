@@ -14,7 +14,7 @@ from framework.decorators import trace_all_methods
 from framework.option_utils import find_option_by_delta
 from framework.entry_conditions import EntryConditionEvaluator
 from framework.exit_conditions import ExitConditionEvaluator, calculate_position_greeks
-from framework.order_service import ROLE_OPEN, ROLE_STOP_LOSS, ROLE_TAKE_PROFIT
+from framework.order_service import ROLE_OPEN, ROLE_STOP_LOSS, ROLE_TAKE_PROFIT, resolve_fill
 import pytz
 import uuid
 
@@ -985,9 +985,10 @@ class Bot(BotBase):
             # Log final status
             final_status = trade.orderStatus.status
             if final_status == "Filled":
-                fill_price = trade.orderStatus.avgFillPrice
+                # IB reports an order that filled while the connection was down without a price
+                # in orderStatus; the executions in trade.fills carry it
+                _, fill_price = resolve_fill(trade)
                 if not fill_price:
-                    # IB reports an order that filled while the connection was down without a price
                     self.logger.critical(
                         f"Order {trade.order.orderRef} is filled but its fill price is unknown: "
                         "bracket orders NOT placed, protect the position manually"

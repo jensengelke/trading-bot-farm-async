@@ -54,7 +54,7 @@ At most one floating entry per bot and trading day.
 | quantity | INTEGER | |
 | multiplier | REAL | default 100 |
 | opening_order_ref | TEXT | `<bot_id>:<position_id>:open` |
-| signed_entry_price | REAL | `avgFillPrice` of the opening order as IB reports it for the combo |
+| signed_entry_price | REAL | Average fill price of the opening order: `avgFillPrice` of the combo, or the BAG execution price from `fills` when IB reports the order without it (fill during an outage, `resolve_fill`) |
 | underlying_entry_price | REAL | |
 | opening_fill_time | TEXT | |
 | close_before_first_expiry | INTEGER | 0/1; set by optionomega |
@@ -136,12 +136,12 @@ Indexes: `idx_orders_position`, `idx_orders_bot_status`.
 | perm_id, order_id | INTEGER | |
 | time | TEXT | |
 | con_id | INTEGER | |
-| sec_type, symbol, local_symbol | TEXT | A BAG execution report may carry the combo or a leg |
+| sec_type, symbol, local_symbol | TEXT | A BAG order produces one `BAG` row (combo price) plus one `OPT` row per leg (leg price); seen on the real Gateway 2026-12-21 |
 | side | TEXT | |
 | shares, price | REAL | |
 | cum_qty, avg_price | REAL | |
 | exchange, account | TEXT | |
-| commission, commission_currency, realized_pnl | REAL / TEXT | Filled in by the commission report, later than the fill |
+| commission, commission_currency, realized_pnl | REAL / TEXT | Filled in by the commission report, later than the fill; for a BAG order only the leg rows get a commission |
 | created_at | TEXT | |
 
 Indexes: `idx_fills_position`, `idx_fills_order`.

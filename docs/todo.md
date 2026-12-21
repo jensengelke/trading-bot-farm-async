@@ -32,9 +32,11 @@ Items to verify, simulate, or rehearse in development and testing environments:
   - Result with the order accepted: the order sat on IB's book at -0.40 (`Submitted`), was moved to -0.35 after 30 s, the connection was cut 3 s later. IB's book (seen from a second client) kept the order at -0.35 during the outage. The reconnect needed 3 attempts (waits of 5 s, 10 s and 20 s) and came back about 35 s after the drop, 5 s after the relay was reachable again. After it `OrderService` set the position back to `ENTRY_PENDING`, the bot found the order again by `orderRef` ("re-attached after reconnect: Submitted") and continued: -0.30 (adjustment 2/2). After the adjustments were used up the bot cancelled the order, and IB's book was empty at the end.
   - Not covered: the test ran at 04:40 ET, **before the XSP session** (IB warning 399: the order is not sent to the exchange until 08:30 US/Central), so the order could not fill. The Gateway itself was not restarted (only the client sockets dropped).
 
-- [ ] **Order fills during Gateway downtime**
+- [x] **Order fills during Gateway downtime** (tested 2026-12-21 on `live`, XSP, session open; details in [`memory-bank/bots/strategy.md`](../memory-bank/bots/strategy.md), "Fill during an outage")
   - Verify `strategy` bot behavior when the opening order fills while the connection is down: fill found after the reconnect (`Filled` on the new `Trade`, `avgFillPrice` present or missing), brackets placed on the live connection only, position `OPEN`.
-  - Needs the session open (09:30-16:00 ET) and a price the order can fill at (for example the same XSP spread near the bid/ask, accepting the small position and closing it by hand afterwards). The unit tests in `tests/test_strategy_bot.py` cover the logic, not IB.
+  - Setup: same throw-away relay harness as the chase test (real bot code, real `OrderService`); XSP 1 DTE (2026-12-22) put credit spread 730/729, start -0.25 (not marketable), relay cut 6 s after placing for 50 s, and a second connection with the bot's client id made the working order marketable during the cut, so IB filled it while the bot was offline.
+  - Result: the fill came at -0.22 during the outage. After the reconnect IB replayed the order as `Filled` with **`filled=0` and `avgFillPrice=0`**, but `trade.fills` held the three executions. The old code left the position `CANCELLED` (stored `filled_quantity` 0), logged `critical` "fill price unknown" and placed **no brackets** (a real bug, found by this test). Fixed with `resolve_fill` (see "Strategy bot fill price fallback"); the already stored fills re-synced to `OPEN` at -0.22.
+  - Not covered: a real Gateway restart (only the client sockets dropped) and a partial fill during the outage.
 
 - [x] **Half-dead Gateway recovery after host sleep** (tested 2026-12-21 on `live-read` with `podman pause`; details in [`docs/gateway_monitor.md`](gateway_monitor.md), section 4)
   - Simulate host sleep / network freeze with `podman pause`.
@@ -42,15 +44,23 @@ Items to verify, simulate, or rehearse in development and testing environments:
   - Verify standalone probe (`deploy/probe-gateway.py`) reports failure accurately.
   - Result: pause 10:47:44; the standalone probe failed with exit 1 (at `connect`: a frozen process does not answer the handshake); the monitor's SPX lookup failed twice and the half-dead warning came at 10:49:01; no further messages while half-dead; at 10:54:32 (331 s after the window started) it restarted the container; 2FA approved, farm reconnected 10:55:19, probe OK again, no error in the logs besides the expected warnings. Telegram delivery was checked via the log only (no send-failure entry), not on the phone. Not covered: the `live` instance, and a Gateway that accepts the connection but has lost IB's servers (only unit-tested).
 
-- [ ] **BAG execution reports & bracket (TP/SL) behavior**
+- [x] **BAG execution reports & bracket (TP/SL) behavior** (tested 2026-12-21 on `live`, XSP, not paper; details in [`memory-bank/bots/strategy.md`](../memory-bank/bots/strategy.md), "Fill during an outage")
   - Paper-validate multi-leg combo execution and bracket order handling.
   - Determine fill record conventions for combo vs leg fill rows in `fills` database table.
+  - Result, fills: one BAG order produces **three** executions with the same `orderRef`: one `BAG` row (`.01.01`, the combo price, for example -0.22) and one `OPT` row per leg (`.02.01`, `.03.01`, leg prices 1.32 / 1.54). The commission report arrives **per leg row** (1.00 each); the BAG row never gets a commission. The same holds for a closing order. `orders.avg_fill_price` and `virtual_positions.signed_entry_price` / `closing_fill_price` must come from the BAG row; summing commissions over all rows of the position gives the total.
+  - Result, brackets: after the fill the real `_place_bracket_orders` placed a GTC `STP` (aux -0.65) and a GTC `LMT` (-0.10) as BAG SELL orders on a -0.22 entry (factors 3.0 / 0.5); IB accepted both (`PreSubmitted` / `Submitted`). IB warned 2109 ("Outside Regular Trading Hours is ignored") on the stop, harmless. Both were cancelled through `OrderService.cancel_order` (IB 202, DB `Cancelled`). A `close` order (SELL BAG LMT -0.30) filled at -0.23, set the position `CLOSED` at -0.23 and left no order behind.
+  - Not covered: a bracket order actually triggering (TP or SL fill closing the position and cancelling the other leg of the bracket) and the stop's fill behaviour on a BAG.
 
-- [ ] **Strategy bot fill price fallback**
+- [x] **Strategy bot fill price fallback** (implemented and tested 2026-12-21; unit tests plus the live case above)
   - Verify price resolution when IB reports `Filled` without `avgFillPrice` (e.g., after reconnect); test fallback to reading price from `trade.fills`.
+  - Result: `framework/order_service.py: resolve_fill` takes quantity and price from `orderStatus` when both are set, otherwise from the executions in `trade.fills` (BAG rows only for a combo, size-weighted average). `OrderService` (order row, order event, position entry/closing price) and the `strategy` bot (bracket prices) use it. 237 tests pass.
+  - Not covered: `ib_async` 3.x, where `OrderStatus` numbers default to `None` (separate backlog item).
 
-- [ ] **Wide-spread market mid-price sampling**
+- [x] **Wide-spread market mid-price sampling** (read-only probe 2026-12-21 on `live`, XSP, a few minutes after the 09:30 ET open; details in [`memory-bank/bots/strategy.md`](../memory-bank/bots/strategy.md), "Mid price sampling")
   - Test mid-price sampling with volatile or wide-spread option contracts; evaluate monitoring duration and premium boundary adjustments.
+  - Result: the real `strategy_jadelizzard` config with `test_mode` (delta 0.30, 7 DTE: sell 727 P, sell 742 C, buy 745 C) sampled -2.77 over 10 s (10 samples) and set -2.75, inside its band -3.5 to -2.5; no order. Five more combos were sampled for 60 s. A longer window changes the mean little (for example -0.504 over 10 s, -0.528 over 60 s on a drifting 7 DTE call spread; -0.176 / -0.165 on the 1 DTE put spread); the spread width matters more: a far-dated monthly (20270115) had 0.16 wide legs, a mid of -0.13 but a worst case (natural) of +0.03 and best case -0.29. Far-OTM legs with bid 0 or 0.01 give mids around 0.
+  - Conclusion: 10 s is enough near the money; no config or code change made. Observations for later: a leg with `bid == 0` is skipped, so a combo with such a leg ends with "No valid mid prices collected" and no entry (safe); the premium band clips a mid outside it to the band edge, which for a wide-spread combo can mean a limit price far from the mid.
+  - Not covered: a really volatile moment (news, first minutes), and a combo with a one-sided quote.
 
 - [ ] **OptionOmega & exit conditions validation**
   - Validate strike selection, combo building, entry chase, and deadline exit workflows once implemented.

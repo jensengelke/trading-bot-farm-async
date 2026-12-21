@@ -40,12 +40,22 @@ def make_config(**overrides):
     return config
 
 
-def make_trade(order_ref="strategy_x:pos1:open", status="Submitted", avg_fill=0.0):
+def make_trade(order_ref="strategy_x:pos1:open", status="Submitted", avg_fill=0.0, fills=()):
     order = SimpleNamespace(orderRef=order_ref, lmtPrice=-1.5)
     return SimpleNamespace(
         order=order,
         contract=Contract(secType="BAG", symbol="SPX"),
-        orderStatus=SimpleNamespace(status=status, avgFillPrice=avg_fill),
+        orderStatus=SimpleNamespace(
+            status=status, avgFillPrice=avg_fill, filled=1.0 if avg_fill else 0.0
+        ),
+        fills=list(fills),
+    )
+
+
+def make_fill(sec_type, price, shares=1):
+    return SimpleNamespace(
+        contract=Contract(secType=sec_type, symbol="SPX"),
+        execution=SimpleNamespace(shares=shares, price=price),
     )
 
 
@@ -212,6 +222,21 @@ class TestChaseAcrossReconnect(ChaseTestCase):
 
         self.bot._place_bracket_orders.assert_not_awaited()
         self.bot.logger.critical.assert_called_once()
+
+    async def test_filled_order_without_status_price_uses_the_combo_execution_price(self):
+        """Real Gateway, 2026-12-21: replayed Filled with avgFillPrice 0, price only in trade.fills."""
+        self.bot._order_service.place_order.return_value = make_trade(status="Submitted")
+        replayed = make_trade(
+            status="Filled", avg_fill=0.0,
+            fills=[make_fill("BAG", -0.22), make_fill("OPT", 1.32), make_fill("OPT", 1.54)],
+        )
+        self.ib.trades.return_value = [replayed]
+
+        await self.run_chase()
+
+        self.bot._place_bracket_orders.assert_awaited_once()
+        self.assertEqual(self.bot._place_bracket_orders.await_args.args[2], -0.22)
+        self.bot.logger.critical.assert_not_called()
 
     async def test_brackets_wait_for_the_connection(self):
         self.bot._order_service.place_order.return_value = make_trade(status="Submitted")

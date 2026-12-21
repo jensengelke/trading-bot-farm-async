@@ -43,3 +43,4 @@ Completed work, newest first. One or two lines each. Details live in git history
 - Multiple instances: `config/live` (port 4001) and `config/live-read` (port 4002), each with its own IB user and IBC ini.
 - Corrections to the old notes: the old "Next Steps" (state reconciliation, bracket execution fills, unit tests, alert webhooks) are partly done (fills and tests exist, Telegram alerts exist) or moved to the backlog (reconciliation).
 - 2026-12-21: Removed unused `FlexConfig` and the required `flex` config section (`ConfigModel` now has `connection`, `database`, `telegram`); `flex` removed from both `.secret-config.yaml` files.
+- 2026-12-21: Live tests on XSP: fill during an outage (found and fixed `avgFillPrice = 0` after replay, `resolve_fill`), BAG fill rows and brackets, mid price sampling; backlog items closed.
