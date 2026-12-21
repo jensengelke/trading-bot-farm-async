@@ -8,7 +8,7 @@ import asyncio
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from ib_async import IB, Index, Stock, Option, Contract, Order, Trade, ComboLeg
-from ib_async.order import LimitOrder, StopOrder, MarketOrder, OrderStatus
+from ib_async import LimitOrder, StopOrder, MarketOrder, OrderStatus
 from framework.bot_base import BotBase
 from framework.decorators import trace_all_methods
 from framework.option_utils import find_option_by_delta

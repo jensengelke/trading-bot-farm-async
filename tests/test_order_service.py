@@ -17,7 +17,7 @@ from unittest.mock import MagicMock
 from ib_async import (
     IB, Contract, ComboLeg, Trade, OrderStatus, Fill, Execution, CommissionReport
 )
-from ib_async.order import LimitOrder, StopOrder
+from ib_async import LimitOrder, StopOrder
 
 from framework.order_service import (
     OrderService, ROLE_OPEN, ROLE_TAKE_PROFIT, ROLE_STOP_LOSS,
@@ -230,10 +230,25 @@ class TestPersistenceFromEvents(OrderServiceTestCase):
         p = self.new_position()
         trade = self.place(p, LimitOrder("BUY", 1, 1.0), ROLE_OPEN)
         fill = self.execute(trade, "E1", 1, 1.0)
-        report = CommissionReport(execId="E1", commission=2.5, currency="USD", realizedPNL=0.0)
+        report = CommissionReport(execId="E1", commissionAndFees=2.5, currency="USD", realizedPNL=0.0)
         self.ib.commissionReportEvent.emit(trade, fill, report)
         stored = self.pm.get_fills_for_position(p.position_id)[0]
         self.assertEqual((stored["commission"], stored["commission_currency"]), (2.5, "USD"))
+
+    def test_status_with_unset_numbers_is_persisted(self):
+        """ib_async 3.x leaves filled / remaining / avgFillPrice as None on a fresh status."""
+        p = self.new_position()
+        trade = self.place(p, LimitOrder("BUY", 1, 1.0), ROLE_OPEN)
+        trade.orderStatus.status = "Submitted"
+        trade.orderStatus.filled = None
+        trade.orderStatus.remaining = None
+        trade.orderStatus.avgFillPrice = None
+        trade.orderStatus.lastFillPrice = None
+        self.ib.orderStatusEvent.emit(trade)
+        stored = self.pm.get_order(trade.order.orderRef)
+        self.assertEqual(stored["status"], "Submitted")
+        self.assertEqual(stored["filled_quantity"], 0)
+        self.assertIsNone(stored["avg_fill_price"])
 
     def test_duplicate_execution_is_stored_once(self):
         p = self.new_position()
@@ -371,6 +386,15 @@ class TestResolveFill(OrderServiceTestCase):
         trade = self.make_trade(sec_type="OPT")
         self.add_fill(trade, "OPT", 2, 1.5, "A")
         self.assertEqual(resolve_fill(trade), (2.0, 1.5))
+
+    def test_ib_async_3_unset_status_numbers_are_none(self):
+        """ib_async 3.x: filled / avgFillPrice / remaining / lastFillPrice default to None, not 0.0."""
+        status = OrderStatus(status="Filled")
+        self.assertIsNone(status.filled)
+        trade = Trade(Contract(secType="BAG", symbol="XSP"), LimitOrder("BUY", 1, -0.25), status)
+        self.assertEqual(resolve_fill(trade), (0.0, None))
+        self.add_fill(trade, "BAG", 1, -0.22, "A")
+        self.assertEqual(resolve_fill(trade), (1.0, -0.22))
 
     def test_unknown_price_stays_none(self):
         self.assertEqual(resolve_fill(self.make_trade()), (0.0, None))

@@ -43,6 +43,5 @@ Throw-away relay harness as above (not in the repo); real bot code, real `OrderS
 ## Known issues and notes
 
 - `exit_conditions` are validated and an `ExitConditionEvaluator` is built in `__init__`, but nothing evaluates it. The framework side is ready; later strategies will use it.
-- Imports `LimitOrder`, `StopOrder`, `MarketOrder` from `ib_async.order` (`bots/strategy/bot.py:11`), which `ib_async` 3.x removed. See backlog.
 - Premium sign: credits are negative. `strategy_fkk` sets `max_premium: -1.30` for "at least 1.30 credit"; `strategy_jadelizzard` sets `min_premium: -3.50` and `max_premium: -2.50` (a 2.50 to 3.50 credit band). See [`docs/strategy.md`](../../docs/strategy.md) section 4.
 - Uses `ib.errorEvent -= self._on_ib_error` in `stop()` although it never subscribed; harmless.

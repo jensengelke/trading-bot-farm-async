@@ -12,7 +12,7 @@ from typing import Optional
 from ib_async import IB, Contract, LimitOrder, Trade
 
 from bots.optionomega.pricing import constrain_entry_limit, round_to_tick
-from framework.order_service import OrderService, ROLE_CLOSE, ROLE_OPEN
+from framework.order_service import OrderService, ROLE_CLOSE, ROLE_OPEN, resolve_fill
 
 
 @dataclass
@@ -85,12 +85,13 @@ class LimitChaser:
         while attempt <= max_attempts:
             await asyncio.sleep(wait_seconds)
 
+            filled, avg_price = resolve_fill(trade)
             if trade.orderStatus.status == "Filled":
                 return ChaseResult(
                     success=True,
                     trade=trade,
-                    filled_quantity=int(trade.orderStatus.filled),
-                    avg_fill_price=float(trade.orderStatus.avgFillPrice),
+                    filled_quantity=int(filled),
+                    avg_fill_price=avg_price,
                     status=trade.orderStatus.status,
                     message="Filled completely",
                 )
@@ -99,8 +100,8 @@ class LimitChaser:
                 return ChaseResult(
                     success=False,
                     trade=trade,
-                    filled_quantity=int(trade.orderStatus.filled),
-                    avg_fill_price=float(trade.orderStatus.avgFillPrice) if trade.orderStatus.filled else None,
+                    filled_quantity=int(filled),
+                    avg_fill_price=avg_price if filled else None,
                     status=trade.orderStatus.status,
                     message=f"Order ended in {trade.orderStatus.status}",
                 )
@@ -140,12 +141,12 @@ class LimitChaser:
         self.order_service.cancel_order(ib, trade)
         await self.order_service.wait_for_cancel(trade.order.orderRef, timeout=wait_seconds)
 
-        filled = int(trade.orderStatus.filled)
+        filled = int(resolve_fill(trade)[0])
         return ChaseResult(
             success=filled > 0,
             trade=trade,
             filled_quantity=filled,
-            avg_fill_price=float(trade.orderStatus.avgFillPrice) if filled else None,
+            avg_fill_price=resolve_fill(trade)[1] if filled else None,
             status=trade.orderStatus.status,
             message=f"Chase timed out after {max_attempts} attempts (filled {filled}/{quantity})",
         )
@@ -190,12 +191,13 @@ class LimitChaser:
         while attempt <= max_attempts:
             await asyncio.sleep(wait_seconds)
 
+            filled, avg_price = resolve_fill(trade)
             if trade.orderStatus.status == "Filled":
                 return ChaseResult(
                     success=True,
                     trade=trade,
-                    filled_quantity=int(trade.orderStatus.filled),
-                    avg_fill_price=float(trade.orderStatus.avgFillPrice),
+                    filled_quantity=int(filled),
+                    avg_fill_price=avg_price,
                     status=trade.orderStatus.status,
                     message="Filled completely",
                 )
@@ -204,8 +206,8 @@ class LimitChaser:
                 return ChaseResult(
                     success=False,
                     trade=trade,
-                    filled_quantity=int(trade.orderStatus.filled),
-                    avg_fill_price=float(trade.orderStatus.avgFillPrice) if trade.orderStatus.filled else None,
+                    filled_quantity=int(filled),
+                    avg_fill_price=avg_price if filled else None,
                     status=trade.orderStatus.status,
                     message=f"Exit order ended in {trade.orderStatus.status}",
                 )
@@ -231,12 +233,12 @@ class LimitChaser:
         self.order_service.cancel_order(ib, trade)
         await self.order_service.wait_for_cancel(trade.order.orderRef, timeout=wait_seconds)
 
-        filled = int(trade.orderStatus.filled)
+        filled = int(resolve_fill(trade)[0])
         return ChaseResult(
             success=filled >= quantity,
             trade=trade,
             filled_quantity=filled,
-            avg_fill_price=float(trade.orderStatus.avgFillPrice) if filled else None,
+            avg_fill_price=resolve_fill(trade)[1] if filled else None,
             status=trade.orderStatus.status,
             message=f"Soft exit chase timed out after {max_attempts} attempts",
         )

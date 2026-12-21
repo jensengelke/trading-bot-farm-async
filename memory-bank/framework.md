@@ -84,7 +84,6 @@ Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 | Gap | Where | Note |
 |---|---|---|
 | Exit conditions not evaluated | `bots/strategy/bot.py` | Framework code is ready; later strategies will use it |
-| `ib_async` 3.x incompatible | `bots/strategy/bot.py:11`, `framework/limit_chaser.py`, `framework/broker_exits.py` | Pinned `<3`; see backlog |
 
 ## Extending
 

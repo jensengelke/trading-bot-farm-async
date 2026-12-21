@@ -26,8 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from ib_async import IB, Contract, Order, Trade, Fill, CommissionReport
-from ib_async.order import OrderStatus
+from ib_async import IB, Contract, Order, OrderStatus, Trade, Fill, CommissionReport
 from ib_async.util import UNSET_DOUBLE, dataclassNonDefaults
 
 from framework.position_manager import PositionManager, VirtualPosition
@@ -599,7 +598,7 @@ class OrderService:
             "event_type": "status",
             "status": status.status,
             "filled_quantity": filled,
-            "remaining_quantity": float(status.remaining),
+            "remaining_quantity": float(status.remaining or 0),
             "avg_fill_price": avg_price,
         })
 
@@ -707,7 +706,7 @@ class OrderService:
             "avg_price": float(execution.avgPrice),
             "exchange": execution.exchange or None,
             "account": execution.acctNumber or None,
-            "commission": _price_or_none(report.commission) if has_commission else None,
+            "commission": _price_or_none(report.commissionAndFees) if has_commission else None,
             "commission_currency": (report.currency or None) if has_commission else None,
             "realized_pnl": _price_or_none(report.realizedPNL) if has_commission else None,
         })
@@ -715,7 +714,7 @@ class OrderService:
     def _persist_commission(self, report: CommissionReport) -> None:
         self.position_manager.update_fill_commission(
             report.execId,
-            _price_or_none(report.commission),
+            _price_or_none(report.commissionAndFees),
             report.currency or None,
             _price_or_none(report.realizedPNL),
         )

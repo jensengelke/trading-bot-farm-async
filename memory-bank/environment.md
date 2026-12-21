@@ -39,9 +39,9 @@ The `twsapi/` (IB's API installer, ~112 MB) was deleted from the working tree an
 
 ## Dependencies
 
-`requirements.txt`: `PyYAML>=6.0`, `ib_async>=2.1.0,<3`, `pydantic` (v2), `croniter`, `pytz`, `tzdata`, `certifi`. Test runner: `pytest` (not listed in requirements, no plugins needed).
+`requirements.txt`: `PyYAML>=6.0`, `ib_async>=3`, `pydantic` (v2), `croniter`, `pytz`, `tzdata`, `certifi`. Test runner: `pytest` (not listed in requirements, no plugins needed).
 
-`ib_async` is pinned below 3 because 3.x no longer provides `LimitOrder`/`StopOrder` in `ib_async.order`. Migration is a backlog item.
+`ib_async` 3.x (tested with 3.1.0): import `LimitOrder`, `StopOrder`, `MarketOrder`, `OrderStatus` from the top-level `ib_async` (not `ib_async.order`). Unset `OrderStatus` numbers (`filled`, `remaining`, `avgFillPrice`, `lastFillPrice`) are `None`, not `0.0`; use `or 0` or `order_service.resolve_fill`. `CommissionReport.commission` is deprecated; use `commissionAndFees`.
 
 ## Commands
 

@@ -54,7 +54,7 @@ Items to verify, simulate, or rehearse in development and testing environments:
 - [x] **Strategy bot fill price fallback** (implemented and tested 2026-12-21; unit tests plus the live case above)
   - Verify price resolution when IB reports `Filled` without `avgFillPrice` (e.g., after reconnect); test fallback to reading price from `trade.fills`.
   - Result: `framework/order_service.py: resolve_fill` takes quantity and price from `orderStatus` when both are set, otherwise from the executions in `trade.fills` (BAG rows only for a combo, size-weighted average). `OrderService` (order row, order event, position entry/closing price) and the `strategy` bot (bracket prices) use it. 237 tests pass.
-  - Not covered: `ib_async` 3.x, where `OrderStatus` numbers default to `None` (separate backlog item).
+  - `ib_async` 3.x (`OrderStatus` numbers default to `None`) is covered by the migration item below.
 
 - [x] **Wide-spread market mid-price sampling** (read-only probe 2026-12-21 on `live`, XSP, a few minutes after the 09:30 ET open; details in [`memory-bank/bots/strategy.md`](../memory-bank/bots/strategy.md), "Mid price sampling")
   - Test mid-price sampling with volatile or wide-spread option contracts; evaluate monitoring duration and premium boundary adjustments.
@@ -75,10 +75,11 @@ Code and configuration changes for the framework and bots:
   - In `trading_bot_farm.py`, update signal handling to use `loop.add_signal_handler` for `SIGTERM` and `SIGINT` on POSIX environments.
   - Ensures clean shutdown and order safety when systemd sends `SIGTERM` during `systemctl stop`.
 
-- [ ] **Migrate to `ib_async` 3.x**
+- [x] **Migrate to `ib_async` 3.x** (done 2026-12-21; 258 tests pass on `ib_async` 3.1.0)
   - Top-level imports: change `from ib_async.order import LimitOrder, StopOrder, MarketOrder` to `from ib_async import LimitOrder, StopOrder, MarketOrder` (affects `bots/strategy/bot.py`, `tests/test_order_service.py`).
   - Handle `OrderStatus` numeric fields defaulting to `None` instead of `0.0` (`status.filled`, `status.remaining`, `status.avgFillPrice`, `status.lastFillPrice`) in `framework/order_service.py` (around lines 534–597) and `framework/limit_chaser.py`.
   - Add unit tests for `None` status fields, run full test suite on `ib_async` 3.x, and update `requirements.txt` to unpin `>=3`.
+  - Result: imports are top-level; `limit_chaser` reads quantity and price through `resolve_fill`; `order_service` (`remaining_quantity`) and `formatters.format_order_fill` treat `None` as 0. Also found: 3.x deprecates `CommissionReport.commission` (removed in 4.0) and `CommissionReport(commission=...)` no longer constructs; code and tests use `commissionAndFees`. `requirements.txt` is `ib_async>=3`. Not covered: a live run against a real Gateway on 3.x.
 
 - [x] **Rotate the IB credentials that were committed in `ibc_config.ini`**
   - The files `config/live/ibc_config.ini` and `config/live-read/ibc_config.ini` are removed from the tree (2026-12-21), but `IbLoginId` and `IbPassword` still have values in git history (first commit `4226a1f`). Change the IB password (and username if it is a real login) for both accounts, update the Podman secrets, and rewrite history or keep the repository private. 
@@ -96,8 +97,11 @@ Code and configuration changes for the framework and bots:
 - [x] **Database summary view (`show_db.py`)**
   - Done: `python show_db.py data/<instance>_positions.db --summary` lists open (exposed) positions with their legs and signed net leg quantities (BUY positive, SELL negative, `ratio * position quantity`), plus the net quantity per contract over open legs. Opens the database read-only. Tests: `tests/test_show_db.py`.
 
-- [ ] **Support frozen data mode**
+- [ ] **Support mock service for strategy testing**
   - Add offline/replay data mode for testing strategy logic without a live Gateway.
+  - Work with historic data for the underlying
+  - Use Black/Scholes Model to simulate option prices
+  - Support slippage and bid/ask spreads
 
 - [ ] **New strategies**
   - Implement multi-entry iron butterfly and additional strategies outlined in [`docs/todo_new_strategies.md`](todo_new_strategies.md) and [`docs/todo_multipe_entry_iron_butterfly`](todo_multipe_entry_iron_butterfly).

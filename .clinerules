@@ -29,7 +29,7 @@ The schema is versioned (`SCHEMA_VERSION` in `framework/db_schema.py`, stored in
 ## 3. Code and config conventions
 
 - Make the smallest change that solves the task. Do not refactor unrelated code.
-- Python 3.12 target, asyncio, `ib_async` (pinned `<3` until the migration in `docs/todo.md`), Pydantic v2. No separate IB API (`ibapi`/`twsapi`) is needed or used.
+- Python 3.12 target, asyncio, `ib_async` (>=3; import order and status classes from the top-level `ib_async`, and note that unset `OrderStatus` numbers are `None`), Pydantic v2. No separate IB API (`ibapi`/`twsapi`) is needed or used.
 - Bots extend `BotBase`, live in `bots/<type>/` and are configured by `config/<instance>/<bot id>.yaml` whose `type:` equals the directory name.
 - Place orders only through `self.order_service`. Do not subscribe to `ib.errorEvent` in a bot; override `_on_ib_error`.
 - Paths in config and code: use forward slashes in YAML and `pathlib`/`os.path` in Python. Do not add backslash paths or `C:\` literals to code.

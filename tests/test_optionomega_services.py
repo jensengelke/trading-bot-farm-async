@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 import pytz
-from ib_async import IB, Contract, LimitOrder, OrderStatus, Ticker, Trade
+from ib_async import CommissionReport, Contract, Execution, Fill, IB, LimitOrder, OrderStatus, Ticker, Trade
 
 from bots.optionomega.config import (
     EntryConfig,
@@ -286,6 +286,64 @@ class TestLimitChaserAsync(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result.success)
         self.ib.cancelOrder.assert_called()
+
+    async def test_entry_chase_with_unset_status_numbers(self):
+        """ib_async 3.x: a Filled status without numbers; price and size come from trade.fills."""
+        pos = self.order_service.create_position("bot1", {"dte": 0}, "SPY", quantity=1)
+        contract = Contract(conId=100, symbol="SPY")
+
+        def mock_place(c, o):
+            trade = Trade(c, o, OrderStatus(orderId=o.orderId, status="Filled"))
+            trade.fills.append(Fill(
+                contract, Execution(execId="X1", shares=1, price=2.01),
+                CommissionReport(), datetime(2026, 7, 2, 17, 0, tzinfo=timezone.utc)))
+            return trade
+
+        self.ib.placeOrder.side_effect = mock_place
+        result = await self.chaser.chase_entry(
+            ib=self.ib, position_id=pos.position_id, contract=contract, quantity=1,
+            anchor_mid=2.00, price_increment=0.02, wait_seconds=0.01, max_attempts=2,
+            max_adverse_price_change=0.05,
+        )
+        self.assertTrue(result.success)
+        self.assertEqual(result.filled_quantity, 1)
+        self.assertEqual(result.avg_fill_price, 2.01)
+
+    async def test_chase_ended_without_fill_and_unset_numbers(self):
+        pos = self.order_service.create_position("bot1", {"dte": 0}, "SPY", quantity=1)
+        contract = Contract(conId=100, symbol="SPY")
+        self.ib.placeOrder.side_effect = lambda c, o: Trade(
+            c, o, OrderStatus(orderId=o.orderId, status="Cancelled"))
+
+        entry = await self.chaser.chase_entry(
+            ib=self.ib, position_id=pos.position_id, contract=contract, quantity=1,
+            anchor_mid=2.00, price_increment=0.02, wait_seconds=0.01, max_attempts=2,
+            max_adverse_price_change=0.05,
+        )
+        self.assertFalse(entry.success)
+        self.assertEqual((entry.filled_quantity, entry.avg_fill_price), (0, None))
+
+        exit_ = await self.chaser.chase_soft_exit(
+            ib=self.ib, position_id=pos.position_id, contract=contract, quantity=1,
+            current_mid=1.00, natural_bid=0.95, price_increment=0.03, wait_seconds=0.01,
+            max_attempts=2,
+        )
+        self.assertFalse(exit_.success)
+        self.assertEqual((exit_.filled_quantity, exit_.avg_fill_price), (0, None))
+
+    async def test_chase_timeout_with_unset_numbers(self):
+        pos = self.order_service.create_position("bot1", {"dte": 0}, "SPY", quantity=1)
+        contract = Contract(conId=100, symbol="SPY")
+        self.ib.placeOrder.side_effect = lambda c, o: Trade(
+            c, o, OrderStatus(orderId=o.orderId, status="Submitted"))
+
+        result = await self.chaser.chase_soft_exit(
+            ib=self.ib, position_id=pos.position_id, contract=contract, quantity=1,
+            current_mid=1.00, natural_bid=0.95, price_increment=0.03, wait_seconds=0.01,
+            max_attempts=2,
+        )
+        self.assertFalse(result.success)
+        self.assertEqual((result.filled_quantity, result.avg_fill_price), (0, None))
 
 
 class TestPositionMonitor(unittest.TestCase):

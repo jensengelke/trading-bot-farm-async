@@ -99,6 +99,19 @@ class TestTelegramFormatters(unittest.TestCase):
         self.assertIn("test_ref", text)
         self.assertIn("DU12345", text)
 
+    def test_format_order_fill_with_unset_status_numbers(self):
+        """ib_async 3.x: OrderStatus.filled / remaining default to None."""
+        order = Order(orderId=103, action="BUY", totalQuantity=1, orderRef="test_none")
+        trade = Trade(Contract(symbol="SPX", secType="BAG"), order, OrderStatus(status="Filled"))
+        exec_obj = Execution(execId="E1", side="BOT", shares=1, price=1.25)
+        report = CommissionReport(execId="E1", commissionAndFees=1.0, currency="USD")
+        fill = Fill(trade.contract, exec_obj, report, None)
+
+        text = format_order_fill(trade, fill, account="DU12345")
+        self.assertIn("BOT 1 @ 1.25", text)
+        self.assertIn("0 / 0 (Filled)", text)
+        self.assertIn("1.00 USD", text)
+
     def test_format_order_fill(self):
         order = Order(orderId=102, action="SELL", totalQuantity=1, orderRef="test_fill")
     @patch("framework.bot_base.get_bot_logger")

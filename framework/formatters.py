@@ -102,12 +102,12 @@ def format_order_fill(trade: Trade, fill: Fill, account: str = "") -> str:
     acct = account or getattr(order, "account", "") or ""
     order_ref = order.orderRef or "N/A"
     status = trade.orderStatus.status if trade.orderStatus else "Filled"
-    filled = trade.orderStatus.filled if trade.orderStatus else exec_info.shares
-    total = (trade.orderStatus.remaining + filled) if trade.orderStatus else exec_info.shares
+    filled = (trade.orderStatus.filled or 0) if trade.orderStatus else exec_info.shares
+    total = ((trade.orderStatus.remaining or 0) + filled) if trade.orderStatus else exec_info.shares
     
     comm_str = ""
-    if fill.commissionReport and fill.commissionReport.commission is not None:
-        comm = fill.commissionReport.commission
+    if fill.commissionReport and fill.commissionReport.commissionAndFees is not None:
+        comm = fill.commissionReport.commissionAndFees
         curr = fill.commissionReport.currency or "USD"
         comm_str = f"\n<b>Commission:</b> {comm:.2f} {escape_html(curr)}"
         
