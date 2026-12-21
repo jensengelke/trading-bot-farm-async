@@ -47,12 +47,6 @@ class ConnectionConfig(BaseModel):
     selected_account: str = Field(..., description="Account identifier")
 
 
-class FlexConfig(BaseModel):
-    """Flex Web Service configuration."""
-    flex_token: str = Field(..., description="Flex token (string)")
-    flex_query_id: str = Field(..., description="Flex query ID (string)")
-
-
 class DatabaseConfig(BaseModel):
     """Database configuration for virtual position tracking."""
     path: str = Field(..., description="Path to SQLite database file (relative or absolute)")
@@ -63,7 +57,6 @@ class ConfigModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     connection: ConnectionConfig
-    flex: FlexConfig
     database: DatabaseConfig
     telegram: Optional[TelegramSystemConfig] = Field(default=None)
 

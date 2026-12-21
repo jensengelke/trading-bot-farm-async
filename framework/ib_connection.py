@@ -6,9 +6,17 @@ Manages a shared IB connection that can be used by multiple bots.
 
 import asyncio
 import logging
-from typing import Optional
+import time
+from datetime import datetime, timezone
+from typing import Callable, List, Optional
 from ib_async import IB
 from framework.request_tracker import get_error_dispatcher
+
+# IB error codes that explain why a connection ended (connectivity lost, socket reset, read error).
+# ``disconnectedEvent`` carries no reason, so the last such error just before it is used.
+DISCONNECT_ERROR_CODES = {1100, 1300, 509}
+# How long before a disconnect an error still counts as its reason (seconds).
+DISCONNECT_REASON_WINDOW = 30.0
 
 
 class IBConnectionManager:
@@ -23,15 +31,28 @@ class IBConnectionManager:
     reference every bot holds stays valid. The farm never starts or stops Gateway.
     Components that must restore state after a reconnect subscribe to
     ``ib.connectedEvent``, which ``ib_async`` emits after each successful connect.
+
+    State is exposed as ``connected``, ``last_connected_at``, ``last_disconnected_at`` and
+    ``last_disconnect_reason``. Every state change is logged on the ``system`` logger as a line
+    starting with ``IB_CONNECTION state=<waiting|connected|disconnected> ...`` (stable tokens
+    for log grep and alerting). Listeners added with ``add_waiting_listener`` are called once
+    per wait when Gateway has not answered for ``waiting_notice_delay`` seconds (typically
+    the 2FA approval is missing).
     """
     
-    def __init__(self, reconnect_initial_delay: float = 5.0, reconnect_max_delay: float = 60.0):
+    def __init__(
+        self,
+        reconnect_initial_delay: float = 5.0,
+        reconnect_max_delay: float = 60.0,
+        waiting_notice_delay: float = 60.0,
+    ):
         """
         Initialize the connection manager.
 
         Args:
             reconnect_initial_delay: Seconds before the first reconnect attempt; doubles per failure
             reconnect_max_delay: Upper bound for the delay between reconnect attempts
+            waiting_notice_delay: Seconds of waiting for Gateway before the waiting listeners run
         """
         self._ib: Optional[IB] = None
         self._connection_lock = asyncio.Lock()
@@ -47,6 +68,58 @@ class IBConnectionManager:
         self._reconnect_task: Optional[asyncio.Task] = None
         self._reconnect_initial_delay = reconnect_initial_delay
         self._reconnect_max_delay = reconnect_max_delay
+        self._waiting_notice_delay = waiting_notice_delay
+        self._waiting_listeners: List[Callable[[float, int, str], None]] = []
+        self._last_connected_at: Optional[datetime] = None
+        self._last_disconnected_at: Optional[datetime] = None
+        self._last_disconnect_reason: Optional[str] = None
+        self._last_drop_error: Optional[str] = None
+        self._last_drop_error_at = 0.0
+
+    @property
+    def connected(self) -> bool:
+        """True while the shared IB connection is up."""
+        return self.is_connected()
+
+    @property
+    def last_connected_at(self) -> Optional[datetime]:
+        """UTC time of the last successful connect, None before the first one."""
+        return self._last_connected_at
+
+    @property
+    def last_disconnected_at(self) -> Optional[datetime]:
+        """UTC time of the last disconnect, None if the connection never dropped."""
+        return self._last_disconnected_at
+
+    @property
+    def last_disconnect_reason(self) -> Optional[str]:
+        """Why the last disconnect happened (last connectivity error from IB, or a generic text)."""
+        return self._last_disconnect_reason
+
+    def add_waiting_listener(self, listener: Callable[[float, int, str], None]) -> None:
+        """
+        Call ``listener(elapsed_seconds, attempt, error)`` once per wait for Gateway.
+
+        Fires when connecting (first connect or reconnect) has failed for at least
+        ``waiting_notice_delay`` seconds, which usually means Gateway is waiting for 2FA.
+        The listener must not block.
+        """
+        self._waiting_listeners.append(listener)
+
+    def remove_waiting_listener(self, listener: Callable[[float, int, str], None]) -> None:
+        """Remove a listener added with ``add_waiting_listener`` (no error if it is not there)."""
+        if listener in self._waiting_listeners:
+            self._waiting_listeners.remove(listener)
+
+    def _notify_waiting(self, elapsed: float, attempt: int, error: Exception) -> None:
+        for listener in list(self._waiting_listeners):
+            try:
+                listener(elapsed, attempt, repr(error))
+            except Exception as e:  # noqa: BLE001 - a listener must not break the connect loop
+                self._logger.error(f"Waiting listener failed: {e!r}")
+
+    def _mark_connected(self) -> None:
+        self._last_connected_at = datetime.now(timezone.utc)
 
     async def connect(self, host: str, port: int, client_id: int) -> IB:
         """
@@ -93,6 +166,8 @@ class IBConnectionManager:
 
             delay = self._reconnect_initial_delay
             attempt = 0
+            started = time.monotonic()
+            notified = False
             try:
                 while True:
                     attempt += 1
@@ -102,14 +177,20 @@ class IBConnectionManager:
                     except Exception as e:
                         if self._closing:
                             raise
+                        elapsed = time.monotonic() - started
                         self._logger.warning(
-                            f"Gateway at {host}:{port} not reachable (attempt {attempt}: {e!r}); "
-                            f"waiting {delay:g}s and retrying"
+                            f"IB_CONNECTION state=waiting host={host} port={port} attempt={attempt} "
+                            f"elapsed={elapsed:.0f}s error={e!r}: Gateway not reachable or waiting "
+                            f"for 2FA approval; retrying in {delay:g}s"
                         )
+                        if not notified and elapsed >= self._waiting_notice_delay:
+                            notified = True
+                            self._notify_waiting(elapsed, attempt, e)
                         await asyncio.sleep(delay)
                         delay = min(delay * 2, self._reconnect_max_delay)
                 
                 self._connected = True
+                self._mark_connected()
                 
                 # Register global error handler if not already registered
                 if not self._error_handler_registered:
@@ -122,7 +203,7 @@ class IBConnectionManager:
                     self._disconnect_handler_registered = True
                 
                 self._logger.info(
-                    f"Successfully connected to IB at {host}:{port} after {attempt} attempt(s)"
+                    f"IB_CONNECTION state=connected host={host} port={port} attempts={attempt}"
                 )
                 return self._ib
             except BaseException as e:
@@ -157,6 +238,9 @@ class IBConnectionManager:
             errorString: Error message
             contract: Contract the error applies to (or None)
         """
+        if errorCode in DISCONNECT_ERROR_CODES:
+            self._last_drop_error = f"IB error {errorCode}: {errorString}"
+            self._last_drop_error_at = time.monotonic()
         self._error_dispatcher.dispatch_error(reqId, errorCode, errorString, contract)
 
     def _on_disconnected(self) -> None:
@@ -164,8 +248,15 @@ class IBConnectionManager:
         self._connected = False
         if self._closing:
             return
+        if self._last_drop_error and time.monotonic() - self._last_drop_error_at <= DISCONNECT_REASON_WINDOW:
+            reason = self._last_drop_error
+        else:
+            reason = "connection closed (no reason reported)"
+        self._last_disconnected_at = datetime.now(timezone.utc)
+        self._last_disconnect_reason = reason
         self._logger.warning(
-            f"IB connection to {self._host}:{self._port} lost; reconnecting in the background"
+            f"IB_CONNECTION state=disconnected host={self._host} port={self._port} "
+            f"reason={reason!r}: reconnecting in the background"
         )
         if self._reconnect_task is None or self._reconnect_task.done():
             self._reconnect_task = asyncio.create_task(self._reconnect_loop())
@@ -179,6 +270,8 @@ class IBConnectionManager:
         """
         delay = self._reconnect_initial_delay
         attempt = 0
+        started = time.monotonic()
+        notified = False
         while not self._closing:
             await asyncio.sleep(delay)
             attempt += 1
@@ -191,17 +284,24 @@ class IBConnectionManager:
                         return
                     await self._ib.connectAsync(self._host, self._port, clientId=self._client_id)
                     self._connected = True
+                    self._mark_connected()
                 self._logger.info(
-                    f"Reconnected to IB at {self._host}:{self._port} after {attempt} attempt(s)"
+                    f"IB_CONNECTION state=connected host={self._host} port={self._port} "
+                    f"attempts={attempt} (reconnect)"
                 )
                 return
             except asyncio.CancelledError:
                 raise
             except Exception as e:
+                elapsed = time.monotonic() - started
                 self._logger.warning(
-                    f"IB reconnect attempt {attempt} failed ({e!r}); retrying in "
-                    f"{min(delay * 2, self._reconnect_max_delay):g}s"
+                    f"IB_CONNECTION state=waiting host={self._host} port={self._port} "
+                    f"attempt={attempt} elapsed={elapsed:.0f}s error={e!r}: reconnect failed; "
+                    f"retrying in {min(delay * 2, self._reconnect_max_delay):g}s"
                 )
+                if not notified and elapsed >= self._waiting_notice_delay:
+                    notified = True
+                    self._notify_waiting(elapsed, attempt, e)
                 delay = min(delay * 2, self._reconnect_max_delay)
     
     async def disconnect(self) -> None:
@@ -230,6 +330,12 @@ class IBConnectionManager:
                     self._disconnect_handler_registered = False
 
                 if self._ib.isConnected():
+                    self._last_disconnected_at = datetime.now(timezone.utc)
+                    self._last_disconnect_reason = "closed by the farm (shutdown)"
+                    self._logger.info(
+                        f"IB_CONNECTION state=disconnected host={self._host} port={self._port} "
+                        f"reason={self._last_disconnect_reason!r}"
+                    )
                     self._logger.info("Disconnecting shared IB connection")
                     self._ib.disconnect()
                     self._logger.info("Disconnected from IB")

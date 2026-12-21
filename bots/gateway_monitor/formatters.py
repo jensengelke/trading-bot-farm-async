@@ -15,6 +15,17 @@ def format_duration(seconds: float) -> str:
     return f"{seconds} s"
 
 
+def format_waiting_for_gateway(name: str, elapsed_seconds: float, host: str, port: int, error: str) -> str:
+    """The farm cannot connect to the Gateway (not started, or waiting for 2FA approval)."""
+    target = f" at {escape_html(host)}:{port}" if host and port else ""
+    return (
+        f"⏳ <b>{escape_html(name)}: farm is waiting for the Gateway</b>{target} "
+        f"for {format_duration(elapsed_seconds)}.\n"
+        f"Usually the 2FA approval on your phone is missing, or the container is not running.\n"
+        f"Last error: {escape_html(error)}"
+    )
+
+
 def format_half_dead_warning(name: str, reason: str, grace_seconds: float, will_restart: bool) -> str:
     """First failed probe: the socket is open but IB does not answer."""
     if will_restart:

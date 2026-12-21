@@ -4,6 +4,9 @@ Completed work, newest first. One or two lines each. Details live in git history
 
 ## 2026-12
 
+- 2026-12-21: POSIX signal handling for graceful systemd shutdown in `trading_bot_farm.py` using `loop.add_signal_handler` for `SIGTERM` and `SIGINT` (with Windows fallback); 7 new tests (230 total).
+- 2026-12-21: Removed the tracked `ibc_config.ini` files from `config/live` and `config/live-read` (credentials remain in git history, rotation is a backlog item). `IBConnectionManager` got `connected`, `last_connected_at`, `last_disconnected_at`, `last_disconnect_reason`, stable `IB_CONNECTION state=...` log tokens and waiting listeners; `gateway_monitor` sends a Telegram message when the farm has waited 60 s for Gateway (2FA). 11 new tests.
+
 - 2026-12-21: Half-dead Gateway recovery re-tested on `live-read` with `podman pause`: standalone probe exit 1 (fails at `connect`), monitor warning, restart after 331 s, 2FA, reconnect, probe OK again. Details in [`docs/gateway_monitor.md`](../docs/gateway_monitor.md), section 4.
 - 2026-12-21: Cold start with the farm waiting for 2FA tested on `live-read`: farm started with the Gateway stopped (backoff 5/10/20/40/60 s, timeouts while Podman's forwarder accepted but Gateway was not up), Gateway started and approved, farm connected 21 s after login, all 5 bots initialized, no restart. `live` instance not covered. See `docs/linux-containers.md`.
 - 2026-12-21: Weekly Gateway stop/start: systemd timers `ib-gateway-weekly-stop` (Sunday 00:30 `America/New_York`, stops both containers) and `ib-gateway-weekly-start` (Sunday 12:00 `Europe/Berlin`: Telegram notice, `start-gateways.sh live-read live`, done/FAILED message) in `deploy/systemd/`, plus `deploy/weekly-gateway-start.sh` and `deploy/notify-telegram.py`; 4 new tests (210 total). Practice run with a `live-read` farm: stop, start with two approvals, farm reconnected by itself. Timers installed on the dev machine but not enabled. Replaces the optional `ClosedownAt` Friday idea. See `docs/linux-containers.md`, "Weekly stop and start".
@@ -39,3 +42,4 @@ Completed work, newest first. One or two lines each. Details live in git history
 - `show_db.py`, `db_tool.py`.
 - Multiple instances: `config/live` (port 4001) and `config/live-read` (port 4002), each with its own IB user and IBC ini.
 - Corrections to the old notes: the old "Next Steps" (state reconciliation, bracket execution fills, unit tests, alert webhooks) are partly done (fills and tests exist, Telegram alerts exist) or moved to the backlog (reconciliation).
+- 2026-12-21: Removed unused `FlexConfig` and the required `flex` config section (`ConfigModel` now has `connection`, `database`, `telegram`); `flex` removed from both `.secret-config.yaml` files.

@@ -16,14 +16,12 @@ Each instance directory holds:
 | File | Tracked in git | Content |
 |---|---|---|
 | `config.yaml` | yes | `connection.host/port/client_id`, `database.path` |
-| `.secret-config.yaml` | no (gitignored) | `connection.selected_account`, `flex.*`, `telegram.connections.*` |
-| `ibc_config.ini` | **yes** | IBC settings file (for standalone/container Gateway); see "Secrets" below |
+| `.secret-config.yaml` | no (gitignored) | `connection.selected_account`, `telegram.connections.*` |
 | `<bot id>.yaml` | yes | One bot, `type:` selects `bots/<type>/` |
 
 Secret config sections:
 
 - `connection`: `selected_account`
-- `flex`: `flex_token`, `flex_query_id`
 - `telegram`: `connections.<name>.token`, `connections.<name>.chat_id`
 
 ## Platform
@@ -51,7 +49,7 @@ The `twsapi/` (IB's API installer, ~112 MB) was deleted from the working tree an
 python -m venv venv && pip install -r requirements.txt pytest
 
 python trading_bot_farm.py --config config/live            # run an instance
-python -m pytest tests -q                                  # 210 passed; unittest also works
+python -m pytest tests -q                                  # 223 passed; unittest also works
 python show_db.py data/live_positions.db                   # inspect a database
 python db_tool.py export data/live_positions.db out.json.gz
 python db_tool.py import data/live_positions.db out.json.gz --dry-run
@@ -66,5 +64,5 @@ Working directory must be the repo root: logs go to `logs/<instance>/` and datab
 ## Secrets
 
 - `.secret-config.yaml` is gitignored. Never print its values in logs, docs, tests or chat.
-- **Open issue:** `config/live/ibc_config.ini` and `config/live-read/ibc_config.ini` are tracked and contain a non-empty `IbLoginId` and `IbPassword` (first committed in `4226a1f`). Treat them as exposed: confirm whether the values are real, rotate if so, and stop tracking credentials. Tracked in [`docs/todo.md`](../docs/todo.md).
+- **Open issue:** `config/live/ibc_config.ini` and `config/live-read/ibc_config.ini` were removed from the tree on 2026-12-21, but they had a non-empty `IbLoginId` and `IbPassword` and stay in git history (first committed in `4226a1f`). Treat the credentials as exposed and rotate them. Tracked in [`docs/todo.md`](../docs/todo.md).
 - Gateway credentials live in Podman secrets on Linux (`docs/linux-containers.md`). The farm itself no longer handles or passes Gateway credentials.

@@ -32,7 +32,7 @@ File: `config/<instance>/gateway_monitor.yaml` (unknown keys are rejected).
 | `type` | `string` | **Required** | Must be `"gateway_monitor"`. |
 | `name` | `string` | `"IB Gateway"` | Name in the messages; put the instance in it (`"IB Gateway live"`). |
 | `connection` | `string` | `"default"` | Telegram connection in `.secret-config.yaml` (`telegram.connections.<connection>`). |
-| `notify_on_connection` | `boolean` | `true` | Message when the IB connection drops or is established, and one at start. |
+| `notify_on_connection` | `boolean` | `true` | Message when the IB connection drops or is established, one at start, and one when the farm has waited 60 s for the Gateway (2FA pending). |
 | `interval_seconds` | `number` | `60` | Seconds between probes (> 0). |
 | `probe_timeout_seconds` | `number` | `20` | Seconds the SPX lookup may take (> 0). |
 | `grace_seconds` | `number` | `300` | How long the Gateway may stay half-dead before the restart; `0` restarts at once (>= 0). |

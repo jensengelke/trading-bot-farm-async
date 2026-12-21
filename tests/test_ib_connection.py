@@ -243,6 +243,156 @@ class TestIBConnectionManager(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(mock_ib.disconnectedEvent), 0)
         self.assertIsNone(self.mgr._reconnect_task)
 
+    def test_state_before_any_connect(self):
+        self.assertFalse(self.mgr.connected)
+        self.assertIsNone(self.mgr.last_connected_at)
+        self.assertIsNone(self.mgr.last_disconnected_at)
+        self.assertIsNone(self.mgr.last_disconnect_reason)
+
+    @patch("framework.ib_connection.IB")
+    async def test_connect_sets_connected_and_timestamp(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock()
+        mock_ib.isConnected.return_value = True
+        mock_ib_class.return_value = mock_ib
+
+        await self.mgr.connect("127.0.0.1", 4001, 1)
+
+        self.assertTrue(self.mgr.connected)
+        self.assertIsNotNone(self.mgr.last_connected_at)
+        self.assertIsNone(self.mgr.last_disconnected_at)
+
+    @patch("framework.ib_connection.IB")
+    async def test_drop_records_time_and_reason_from_the_last_connectivity_error(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock()
+        mock_ib.isConnected.return_value = True
+        mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(reconnect_initial_delay=10)
+        await mgr.connect("127.0.0.1", 4001, 1)
+
+        mock_ib.isConnected.return_value = False
+        mgr._on_ib_error(-1, 1100, "Connectivity between IB and TWS has been lost.", None)
+        mgr._on_disconnected()
+
+        self.assertFalse(mgr.connected)
+        self.assertIsNotNone(mgr.last_disconnected_at)
+        self.assertIn("1100", mgr.last_disconnect_reason)
+        await mgr.disconnect()
+
+    @patch("framework.ib_connection.IB")
+    async def test_drop_without_error_has_a_generic_reason(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock()
+        mock_ib.isConnected.return_value = True
+        mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(reconnect_initial_delay=10)
+        await mgr.connect("127.0.0.1", 4001, 1)
+
+        mock_ib.isConnected.return_value = False
+        mgr._on_ib_error(5, 200, "No security definition", None)  # not a connectivity error
+        mgr._on_disconnected()
+
+        self.assertIn("no reason reported", mgr.last_disconnect_reason)
+        await mgr.disconnect()
+
+    @patch("framework.ib_connection.IB")
+    async def test_state_changes_are_logged_with_stable_tokens(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock(side_effect=[ConnectionRefusedError("down"), None, None])  # refused, connect, reconnect
+        mock_ib.isConnected.return_value = True
+        mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(reconnect_initial_delay=0.01, reconnect_max_delay=0.02)
+
+        with self.assertLogs("system", level="INFO") as logs:
+            await mgr.connect("127.0.0.1", 4001, 1)
+            mock_ib.isConnected.return_value = False
+            mgr._on_disconnected()
+            await mgr._reconnect_task
+
+        text = "\n".join(logs.output)
+        self.assertIn("IB_CONNECTION state=waiting", text)
+        self.assertIn("IB_CONNECTION state=connected", text)
+        self.assertIn("IB_CONNECTION state=disconnected", text)
+
+    @patch("framework.ib_connection.IB")
+    async def test_waiting_listener_fires_once_after_the_notice_delay(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock(side_effect=[OSError("2FA")] * 5 + [None])
+        mock_ib.isConnected.return_value = True
+        mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(
+            reconnect_initial_delay=0.01, reconnect_max_delay=0.01, waiting_notice_delay=0.03
+        )
+        calls = []
+        mgr.add_waiting_listener(lambda elapsed, attempt, error: calls.append((elapsed, attempt, error)))
+
+        await mgr.connect("127.0.0.1", 4001, 1)
+
+        self.assertEqual(len(calls), 1)
+        self.assertGreaterEqual(calls[0][0], 0.03)
+        self.assertIn("2FA", calls[0][2])
+
+    @patch("framework.ib_connection.IB")
+    async def test_waiting_listener_is_silent_when_gateway_answers_quickly(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock(side_effect=[OSError("down"), None])
+        mock_ib.isConnected.return_value = True
+        mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(reconnect_initial_delay=0.01, waiting_notice_delay=60)
+        calls = []
+        mgr.add_waiting_listener(lambda *a: calls.append(a))
+
+        await mgr.connect("127.0.0.1", 4001, 1)
+
+        self.assertEqual(calls, [])
+
+    @patch("framework.ib_connection.IB")
+    async def test_waiting_listener_fires_during_a_reconnect_and_errors_are_contained(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock()
+        mock_ib.isConnected.return_value = True
+        mock_ib_class.return_value = mock_ib
+        mgr = IBConnectionManager(
+            reconnect_initial_delay=0.01, reconnect_max_delay=0.01, waiting_notice_delay=0.0
+        )
+        calls = []
+
+        def broken(*a):
+            calls.append(a)
+            raise RuntimeError("listener bug")
+
+        mgr.add_waiting_listener(broken)
+        await mgr.connect("127.0.0.1", 4001, 1)
+
+        mock_ib.isConnected.return_value = False
+        mock_ib.connectAsync.side_effect = [ConnectionRefusedError("2FA"), None]
+        mgr._on_disconnected()
+        await mgr._reconnect_task
+
+        self.assertEqual(len(calls), 1)  # fired once, and its error did not stop the reconnect
+        self.assertEqual(mock_ib.connectAsync.await_count, 3)
+
+    def test_remove_waiting_listener(self):
+        listener = lambda *a: None  # noqa: E731
+        self.mgr.add_waiting_listener(listener)
+        self.mgr.remove_waiting_listener(listener)
+        self.mgr.remove_waiting_listener(listener)  # no error when absent
+        self.assertEqual(self.mgr._waiting_listeners, [])
+
+    @patch("framework.ib_connection.IB")
+    async def test_shutdown_disconnect_records_reason(self, mock_ib_class):
+        mock_ib = MagicMock()
+        mock_ib.connectAsync = AsyncMock()
+        mock_ib.isConnected.return_value = True
+        mock_ib_class.return_value = mock_ib
+        await self.mgr.connect("127.0.0.1", 4001, 1)
+
+        await self.mgr.disconnect()
+
+        self.assertIn("shutdown", self.mgr.last_disconnect_reason)
+        self.assertIsNotNone(self.mgr.last_disconnected_at)
+
     def test_singleton(self):
         mgr1 = get_ib_connection_manager()
         mgr2 = get_ib_connection_manager()

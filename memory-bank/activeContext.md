@@ -24,11 +24,10 @@ Short on purpose. Finished work goes to [history.md](history.md) as one line. St
 ## Open decisions
 
 - IBC was archived 2026-09-01. The pinned image bundles IBC 3.24.2; gnzsnz's image moves to `ibcontroller` not before 2027-01-10. Decide then whether to stay on the pinned tag, build an own image, or follow.
-- How the farm learns that Gateway needs 2FA (alerting path) once IBC runs on its own.
 
 ## Things to remember
 
-- `config/live/ibc_config.ini` and `config/live-read/ibc_config.ini` are tracked and contain credentials fields with values. Do not print them; resolve per backlog item 3 (secrets in git).
-- Tests: `python -m pytest tests -q` gives 210 passed on `ib_async` 2.1.0. `python -m unittest discover -s tests` works too; the async tests are `IsolatedAsyncioTestCase`, so no pytest plugin is needed.
+- `ibc_config.ini` files were removed from `config/live` and `config/live-read` (2026-12-21), but their credentials are still in git history (`4226a1f`). Do not print them; rotation is a backlog item.
+- Tests: `python -m pytest tests -q` gives 223 passed on `ib_async` 2.1.0. `python -m unittest discover -s tests` works too; the async tests are `IsolatedAsyncioTestCase`, so no pytest plugin is needed.
 - Paths in config use forward slashes.
 - Exit conditions are prepared in the framework but not evaluated by any bot yet; the `optionomega` bot is a skeleton.

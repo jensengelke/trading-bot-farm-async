@@ -33,7 +33,7 @@
 | **Soft exit** | A planned close (deadline, delta, time) done with the limit chaser, never a market order. |
 | **Hard stop** | The broker stop-loss order. |
 | **SPX / SPXW** | SPX index monthly options / weekly options trading class. Must be disambiguated when qualifying contracts. |
-| **Flex** | IB Flex Web Service (reports). Credentials are required by `ConfigModel` but not used by bots today. |
+| **Flex** | IB Flex Web Service (reports). Not used by the farm; the `flex` config section was removed (`ConfigModel` forbids unknown sections). |
 | **Telegram connection** | A named `{token, chat_id}` pair in `telegram.connections` of the secret config. Bots refer to it by name (`default`). |
 | **Schema version** | `PRAGMA user_version` of the SQLite database. See [`docs/schema/`](../docs/schema/README.md). |
 | **Export/import** | `db_tool.py`: JSON(.gz) dump and merge of a database between machines. |

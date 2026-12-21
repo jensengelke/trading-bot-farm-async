@@ -15,7 +15,6 @@ notify_telegram = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(notify_telegram)
 
 CONFIG = """connection: {host: 127.0.0.1, port: 4001, client_id: 1, selected_account: U1}
-flex: {flex_token: t, flex_query_id: q}
 database: {path: data/x.db}
 """
 SECRET = """telegram:

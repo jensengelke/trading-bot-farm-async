@@ -22,7 +22,7 @@ Design choices: asyncio throughout (one thread, many timers and subscriptions, `
 
 ## Startup and lifecycle
 
-1. `trading_bot_farm.py` parses `--config <dir>`, sets up logging (`LoggingConfig`, instance name = directory name), builds `SystemConfig` and `BotManager`, installs `signal.signal` handlers for SIGINT/SIGTERM that set an `asyncio.Event`, and waits with `asyncio.wait([run_task, shutdown_task], FIRST_COMPLETED)`. A `finally` block always calls `BotManager.stop_all_bots()` and shuts logging down.
+1. `trading_bot_farm.py` parses `--config <dir>`, sets up logging (`LoggingConfig`, instance name = directory name), builds `SystemConfig` and `BotManager`, installs `loop.add_signal_handler` handlers (with `signal.signal` fallback on Windows) for SIGINT/SIGTERM that set an `asyncio.Event`, and waits with `asyncio.wait([run_task, shutdown_task], FIRST_COMPLETED)`. A `finally` block always calls `BotManager.stop_all_bots()` and shuts logging down.
 2. `BotManager.discover_bots()` lists `*.yaml` in the instance directory (except `config.yaml` and `.secret-config.yaml`); `load_bot_class(type)` imports `bots.<type>.bot.Bot`.
 3. `instantiate_bot` builds `Bot(bot_id, bot_config, system_config, ib_connection_manager)`. `BotBase.__init__` registers the bot's `_on_ib_error` with the `ErrorDispatcher`; the bot validates its own Pydantic model into `self.validated_config`. `start_bot` runs `bot.start()` as an asyncio task. A bot that fails to start is logged and skipped; the others continue.
 4. In `start()` a bot calls `await self.ib_connection_manager.connect(host, port, client_id)` (values from `self.system_config.get("connection.host")`, `...port`, `...client_id`). The first caller creates the connection, later callers get the same `IB`. `get_ib_connection_manager()` returns the process-wide singleton.
@@ -32,10 +32,10 @@ Design choices: asyncio throughout (one thread, many timers and subscriptions, `
 
 | Component | File | Responsibility |
 |---|---|---|
-| `SystemConfig` | `config/system_config.py` | Deep-merge `config.yaml` + `.secret-config.yaml`; Pydantic `ConfigModel` (`ConnectionConfig`, `FlexConfig`, `DatabaseConfig`, telegram connections); dotted `get("a.b.c")` |
+| `SystemConfig` | `config/system_config.py` | Deep-merge `config.yaml` + `.secret-config.yaml`; Pydantic `ConfigModel` (`ConnectionConfig`, `DatabaseConfig`, telegram connections); dotted `get("a.b.c")` |
 | `BotManager` | `bot_manager.py` | Discovery, instantiation, start/stop, run loop |
 | `BotBase` | `bot_base.py` | Abstract `start`/`stop`, `cleanup`, `order_service` property (lazy, per database), `track_request`, `_on_ib_error` hook |
-| `IBConnectionManager` | `ib_connection.py` | One `IB` for all bots (lock-protected `connect`), error dispatch registration |
+| `IBConnectionManager` | `ib_connection.py` | One `IB` for all bots (lock-protected `connect`), error dispatch registration, state (`connected`, `last_connected_at`, `last_disconnected_at`, `last_disconnect_reason`), waiting listeners |
 | `RequestTracker` / `ErrorDispatcher` | `request_tracker.py` | reqId to bot mapping; IB `errorEvent` goes only to the owning bot. Bots must not subscribe to `ib.errorEvent` themselves. See [`docs/request_tracking.md`](../docs/request_tracking.md) |
 | Logging | `logging_config.py`, `decorators.py` | Three log tiers per name, rotation to `backup-<ts>/`, `@trace_all_methods` |
 | `PositionManager` | `position_manager.py` | SQLite access: `create_position`, `update_position`, `get_position`, `get_position_by_order_ref`, `get_open_positions`, `get_active_position_count`, `get_position_legs`, latches (`consume_entry_latch`, `is_entry_latched`), bot versions, orders, fills, order events. `VirtualPosition` also carries `exit_conditions` and `initial_greeks` in memory only (not persisted), and compatibility accessors (`legs_data`, `expiration`, `opening_fill_price`) over the v4 columns |
@@ -66,6 +66,7 @@ Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 
 - The farm connects directly via `connectAsync(host, port, clientId)`.
 - Gateway and IBC lifecycle is managed externally (rootless Podman containers, see [`docs/linux-containers.md`](../docs/linux-containers.md)). The farm does not start or stop Gateway.
+- Connection state (2026-12-21): `IBConnectionManager` exposes `connected`, `last_connected_at` / `last_disconnected_at` (UTC) and `last_disconnect_reason` (the last IB error 1100, 1300 or 509 within 30 s before the drop, else "connection closed (no reason reported)", or "closed by the farm (shutdown)"). Every change is logged on the `system` logger with stable tokens: `IB_CONNECTION state=waiting|connected|disconnected host=... port=...` (waiting lines also carry `attempt=`, `elapsed=`, `error=`). `add_waiting_listener(fn(elapsed, attempt, error))` / `remove_waiting_listener` run once per wait (first connect or reconnect) when Gateway has not answered for `waiting_notice_delay` (60 s). `gateway_monitor` registers before its `connect()` and sends a Telegram message ("farm is waiting for the Gateway", usually 2FA), so a farm stuck at start is reported although no connection exists yet (respects `notify_on_connection`).
 - First connect (2026-12-20): `IBConnectionManager.connect()` does not fail when Gateway is not reachable (not started yet, or waiting for 2FA). It retries on the same `IB` object with the reconnect backoff (5 s doubling to 60 s) until it succeeds. The caller holds the connection lock, so all bots share one attempt loop and start together once Gateway is up. A cancelled bot task (shutdown) ends the wait; no start-up timeout, no exit code. Only the first `connect()` needs this; later drops are the reconnect loop's job.
 - Reconnect (2026-12-19): `IBConnectionManager` listens to `disconnectedEvent`. Unless `disconnect()` was called, it starts one background loop that calls `connectAsync` on the **same** `IB` object (so every bot's `self.ib` stays valid). Backoff starts at 5 s, doubles to a 60 s cap, never gives up (Gateway can be down for minutes or wait for 2FA). `disconnect()` cancels the loop. `IBConnectionManager.connect()` after a drop reuses the `IB` object too.
 - State restore after a reconnect hangs on `ib.connectedEvent` (emitted by `ib_async` after each successful connect, after its own sync): `OrderService` runs `sync_from_ib`; `MarketDataService` calls `reqMktData` again for every active subscription and replaces its tickers; the `telegram` bot re-requests open orders; `dax_spread_observation` sets the market data type again. A disconnect marks working orders `Inactive` inside `ib_async`, so `OrderService` stores that status until the sync after reconnect corrects it.
@@ -82,8 +83,6 @@ Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 |---|---|---|
 | Exit conditions not evaluated | `bots/strategy/bot.py` | Framework code is ready; later strategies will use it |
 | No reconciliation loop | framework | Virtual positions are not compared to `ib.positions()`; manual closes in TWS are not detected. `PARTIALLY_EXPIRED` is defined but never set |
-| `signal.signal` + `asyncio.Event` | `trading_bot_farm.py` | May not wake the loop promptly on Linux for SIGTERM; verify when moving to Linux |
-| Flex config unused | `FlexConfig` | `flex_token` and `flex_query_id` are required by `ConfigModel` (startup fails without them) but nothing reads them |
 | `ib_async` 3.x incompatible | `bots/strategy/bot.py:11`, `framework/limit_chaser.py`, `framework/broker_exits.py` | Pinned `<3`; see backlog |
 
 ## Extending

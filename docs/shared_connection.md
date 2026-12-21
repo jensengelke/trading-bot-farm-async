@@ -190,11 +190,13 @@ connection:
 
 ## Logging
 
-The shared connection logs its activity:
+The shared connection logs its activity. State changes carry the stable token `IB_CONNECTION state=waiting|connected|disconnected` on the `system` logger, so `grep IB_CONNECTION logs/<instance>/system.log` gives the connection history:
 
 ```
 [system] Creating new IB connection to 127.0.0.1:7496 with client_id=1
-[system] Successfully connected to IB at 127.0.0.1:7496
+[system] IB_CONNECTION state=waiting host=127.0.0.1 port=7496 attempt=1 elapsed=0s error=ConnectionRefusedError(...): Gateway not reachable or waiting for 2FA approval; retrying in 5s
+[system] IB_CONNECTION state=connected host=127.0.0.1 port=7496 attempts=2
+[system] IB_CONNECTION state=disconnected host=127.0.0.1 port=7496 reason='IB error 1100: ...': reconnecting in the background
 [verify_futures] Getting shared IB connection
 [verify_futures] Using shared IB connection
 [verify_options] Getting shared IB connection
@@ -246,11 +248,16 @@ Bots that call `reqMktData` directly for a short request do not restore it.
 
 Bots decide for themselves what a drop means: `strategy` waits for the reconnect and carries on; `verify` is a one-shot check and does not survive a restart (see [verify.md](verify.md)).
 
+## Connection State
+
+`IBConnectionManager` exposes `connected`, `last_connected_at`, `last_disconnected_at` (UTC datetimes) and `last_disconnect_reason`. The reason is the last IB error 1100, 1300 or 509 seen within 30 s before the drop, otherwise "connection closed (no reason reported)"; a shutdown records "closed by the farm (shutdown)".
+
+`add_waiting_listener(listener)` registers `listener(elapsed_seconds, attempt, error)`. It is called once per wait, when connecting (first connect or reconnect) has failed for `waiting_notice_delay` seconds (default 60). This is how a farm that waits for the first 2FA approval gets reported before any connection exists: the `gateway_monitor` bot registers before its `connect()` and sends a Telegram message (unless `notify_on_connection: false`). Listeners must not block; an exception in a listener is logged and ignored.
+
 ## Future Enhancements
 
 Potential improvements to the shared connection system:
 
-1. **Connection State Reporting**: last connect time, last disconnect reason, alert when 2FA is pending. A first connect that waits for a long time (2FA not approved) only shows in the log (`Gateway at ... not reachable`); the `gateway_monitor` bot starts after the connect and cannot report it.
-2. **Connection Pooling**: Multiple connections with different client IDs
-3. **Per-Bot Client IDs**: Automatic client ID assignment from a pool
-4. **Connection Metrics**: Track connection usage and performance
+1. **Connection Pooling**: Multiple connections with different client IDs
+2. **Per-Bot Client IDs**: Automatic client ID assignment from a pool
+3. **Connection Metrics**: Track connection usage and performance

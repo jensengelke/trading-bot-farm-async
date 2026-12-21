@@ -4,12 +4,12 @@ Observer: watches the IB Gateway the farm is connected to and reports on Telegra
 
 - Code: `bots/gateway_monitor/bot.py`, `config.py` (`GatewayMonitorConfig`), `formatters.py`. Connection messages use `framework.formatters.format_connection_state_change`; credentials via `framework.telegram_client.get_telegram_client`.
 - Docs: [`docs/gateway_monitor.md`](../../docs/gateway_monitor.md); the Gateway side is in [`docs/linux-containers.md`](../../docs/linux-containers.md) ("Gateway probe", "Gateway monitor").
-- Tests: `tests/test_gateway_monitor.py` (30), `tests/test_instance_config.py`.
+- Tests: `tests/test_gateway_monitor.py` (33), `tests/test_instance_config.py`.
 - Config: `name`, `connection`, `notify_on_connection` (true), `interval_seconds` (60), `probe_timeout_seconds` (20), `grace_seconds` (300), `restart_command` (empty = alert only). Unknown keys are rejected.
 
 ## Behaviour
 
-`start()` connects, subscribes to `connectedEvent` / `disconnectedEvent` (a Telegram message for each, plus one at start), then loops every `interval_seconds`:
+`start()` connects, subscribes to `connectedEvent` / `disconnectedEvent` (a Telegram message for each, plus one at start). Before `connect()` it registers a waiting listener on `IBConnectionManager`: when the farm has waited 60 s for Gateway (first connect or reconnect, usually 2FA missing) it sends one "farm is waiting for the Gateway" message per wait. Then it loops every `interval_seconds`:
 
 1. If `ib.isConnected()` is false: nothing to probe. The reconnect loop of `IBConnectionManager` owns it. The half-dead window is reset.
 2. Otherwise a fresh `qualifyContractsAsync(Index('SPX', 'CBOE'))` with `probe_timeout_seconds`, tried twice (10 s apart). A drop during the lookup counts as "not connected", not as half-dead.

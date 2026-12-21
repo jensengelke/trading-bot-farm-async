@@ -61,7 +61,7 @@ Items to verify, simulate, or rehearse in development and testing environments:
 
 Code and configuration changes for the framework and bots:
 
-- [ ] **POSIX signal handling for graceful systemd shutdown**
+- [x] **POSIX signal handling for graceful systemd shutdown**
   - In `trading_bot_farm.py`, update signal handling to use `loop.add_signal_handler` for `SIGTERM` and `SIGINT` on POSIX environments.
   - Ensures clean shutdown and order safety when systemd sends `SIGTERM` during `systemctl stop`.
 
@@ -70,13 +70,8 @@ Code and configuration changes for the framework and bots:
   - Handle `OrderStatus` numeric fields defaulting to `None` instead of `0.0` (`status.filled`, `status.remaining`, `status.avgFillPrice`, `status.lastFillPrice`) in `framework/order_service.py` (around lines 534–597) and `framework/limit_chaser.py`.
   - Add unit tests for `None` status fields, run full test suite on `ib_async` 3.x, and update `requirements.txt` to unpin `>=3`.
 
-- [ ] **Clean up obsolete `ibc_config.ini` files and secrets in git**
-  - Remove obsolete `config/live/ibc_config.ini` and `config/live-read/ibc_config.ini` files (Gateway containers configure IBC via environment variables and Podman secrets; farm no longer invokes IBC).
-  - Verify git history and ensure credentials are rotated and not tracked.
-
-- [ ] **Connection state and startup alerting**
-  - Expose `connected`, last connect timestamp, and last disconnect reason on `IBConnectionManager`.
-  - Log stable connection tokens; provide notification mechanism when farm is waiting for initial 2FA approval at startup.
+- [ ] **Rotate the IB credentials that were committed in `ibc_config.ini`**
+  - The files `config/live/ibc_config.ini` and `config/live-read/ibc_config.ini` are removed from the tree (2026-12-21), but `IbLoginId` and `IbPassword` still have values in git history (first commit `4226a1f`). Change the IB password (and username if it is a real login) for both accounts, update the Podman secrets, and rewrite history or keep the repository private.
 
 - [ ] **Wire exit conditions into strategies**
   - Connect `framework/exit_conditions.py` evaluation into `strategy` bot and future trading strategies.
@@ -86,9 +81,6 @@ Code and configuration changes for the framework and bots:
 
 - [ ] **State reconciliation loop**
   - Implement periodic position reconciliation: compare virtual database positions with `ib.positions()`, handle manual broker-side closes, set `NEEDS_RECONCILIATION` / `PARTIALLY_EXPIRED`.
-
-- [ ] **Configuration cleanup (`FlexConfig`)**
-  - Remove unused `FlexConfig` schema and requirement if not used, or implement daily performance reporting via Flex queries.
 
 - [ ] **Database summary view (`show_db.py`)**
   - Add summary view showing open positions with legs and net leg quantities.

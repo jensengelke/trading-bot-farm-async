@@ -322,6 +322,37 @@ class ConnectionEventsTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(bot._events_registered)
         self.assertIn("Gateway monitor started", texts(bot)[0])
 
+    async def test_waiting_for_gateway_message_during_the_first_connect(self):
+        bot = make_bot(interval_seconds=0.01)
+        bot.ib.connectedEvent = MagicMock()
+        bot.ib.disconnectedEvent = MagicMock()
+        registered = []
+        bot.ib_connection_manager.add_waiting_listener = registered.append
+
+        async def slow_connect(*args):
+            registered[0](125.0, 4, "ConnectionRefusedError('2FA <pending>')")
+            await asyncio.sleep(0.01)
+            return bot.ib
+
+        bot.ib_connection_manager.connect = slow_connect
+        task = asyncio.create_task(bot.start())
+        await asyncio.sleep(0.1)
+        await bot.stop()
+        task.cancel()
+
+        waiting = [t for t in texts(bot) if "waiting for the Gateway" in t]
+        self.assertEqual(len(waiting), 1)
+        self.assertIn("125 s", waiting[0])
+        self.assertIn("127.0.0.1:4001", waiting[0])
+        self.assertIn("&lt;pending&gt;", waiting[0])
+        bot.ib_connection_manager.remove_waiting_listener.assert_called()
+
+    async def test_waiting_message_respects_notify_on_connection(self):
+        bot = make_bot(notify_on_connection=False)
+        bot._running = True
+        bot._on_waiting_for_gateway(125.0, 4, "x")
+        self.assertEqual(bot._tasks, set())
+
 
 class RestartTest(unittest.IsolatedAsyncioTestCase):
     async def test_runs_the_configured_command_without_a_shell(self):
@@ -375,6 +406,13 @@ class FormatterTest(unittest.TestCase):
         self.assertEqual(formatters.format_duration(300), "5 min")
         self.assertEqual(formatters.format_duration(90), "90 s")
         self.assertEqual(formatters.format_duration(45), "45 s")
+
+    def test_format_waiting_for_gateway(self):
+        text = formatters.format_waiting_for_gateway("IB <live>", 120, "127.0.0.1", 4001, "refused")
+        self.assertIn("IB &lt;live&gt;", text)
+        self.assertIn("127.0.0.1:4001", text)
+        self.assertIn("2 min", text)
+        self.assertIn("2FA", text)
 
 
 if __name__ == "__main__":

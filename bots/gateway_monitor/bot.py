@@ -37,6 +37,7 @@ from bots.gateway_monitor.formatters import (
     format_recovered,
     format_restart_failed,
     format_restarting,
+    format_waiting_for_gateway,
 )
 
 # One probe run retries once: IB resets its servers nightly and one slow reply is not an outage.
@@ -102,7 +103,15 @@ class Bot(BotBase):
         host = self.system_config.get("connection.host")
         port = self.system_config.get("connection.port")
         client_id = self.system_config.get("connection.client_id")
-        self.ib = await self.ib_connection_manager.connect(host, port, client_id)
+        # Registered before connect(): the first connect may wait a long time for 2FA, and this
+        # is the only place that can tell you then (the other messages need a connection).
+        self.ib_connection_manager.add_waiting_listener(self._on_waiting_for_gateway)
+        try:
+            self.ib = await self.ib_connection_manager.connect(host, port, client_id)
+        finally:
+            self.ib_connection_manager.remove_waiting_listener(self._on_waiting_for_gateway)
+        # Later waits (reconnect loop after a drop) are reported too.
+        self.ib_connection_manager.add_waiting_listener(self._on_waiting_for_gateway)
         self.logger.info("Connected to shared IBKR connection")
 
         self._register_events()
@@ -125,6 +134,7 @@ class Bot(BotBase):
         """Stop probing and let queued Telegram messages go out."""
         self.logger.info(f"Stopping Gateway Monitor bot: {self.bot_id}")
         self._running = False
+        self.ib_connection_manager.remove_waiting_listener(self._on_waiting_for_gateway)
         self._unregister_events()
         if self._tasks:
             await asyncio.wait(set(self._tasks), timeout=5.0)
@@ -155,6 +165,21 @@ class Bot(BotBase):
             port=int(self.system_config.get("connection.port", 0) or 0),
             account=str(self.system_config.get("connection.selected_account", "") or ""),
             details=details,
+        )
+
+    def _on_waiting_for_gateway(self, elapsed: float, attempt: int, error: str) -> None:
+        """Gateway has not answered for a while (usually: 2FA not approved yet)."""
+        if not self._running or not self.validated_config.notify_on_connection:
+            return
+        self.logger.warning(f"waiting for Gateway for {elapsed:.0f}s (attempt {attempt}): {error}")
+        self._dispatch(
+            format_waiting_for_gateway(
+                self.validated_config.name,
+                elapsed,
+                str(self.system_config.get("connection.host", "") or ""),
+                int(self.system_config.get("connection.port", 0) or 0),
+                error,
+            )
         )
 
     def _on_connected(self) -> None:
