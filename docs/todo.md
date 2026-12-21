@@ -18,10 +18,11 @@ Items to verify, simulate, or rehearse in development and testing environments:
   - Verify timeout handling if an approval is missed (`start-gateways.sh` stops after `LOGIN_TIMEOUT`).
   - References: [`docs/linux-containers.md`](linux-containers.md).
 
-- [ ] **Cold start with 2FA while farm is waiting**
+- [x] **Cold start with 2FA while farm is waiting** (tested 2026-12-21 on `live-read`; details in [`docs/linux-containers.md`](linux-containers.md), "Weekly stop and start")
   - Start the farm first (waiting for Gateway connection on backoff loop).
   - Start and approve the Gateway container afterwards.
   - Verify that the farm connects cleanly upon Gateway availability and initializes all bots.
+  - Result: farm connected 21 s after the Gateway login (next backoff attempt, cap 60 s), all 5 bots initialized, no restart or traceback. Not covered: the `live` instance.
 
 - [ ] **Gateway restart with active working orders**
   - Verify `strategy` bot behavior when an order fills during Gateway downtime.
