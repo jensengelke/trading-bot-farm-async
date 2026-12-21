@@ -24,9 +24,17 @@ Items to verify, simulate, or rehearse in development and testing environments:
   - Verify that the farm connects cleanly upon Gateway availability and initializes all bots.
   - Result: farm connected 21 s after the Gateway login (next backoff attempt, cap 60 s), all 5 bots initialized, no restart or traceback. Not covered: the `live` instance.
 
-- [ ] **Gateway restart with active working orders**
-  - Verify `strategy` bot behavior when an order fills during Gateway downtime.
-  - Check SPX option order placement and error handling (IB error 201: product verification in Client Portal).
+- [x] **Gateway restart with a working order: option combo placement and chase across an outage** (tested 2026-12-21 on `live`; details in [`memory-bank/bots/strategy.md`](../memory-bank/bots/strategy.md), "Connection loss")
+  - Check option combo placement and error handling (IB error 201: product verification in Client Portal).
+  - Verify the `strategy` bot keeps chasing its entry after a connection loss with the order working.
+  - Setup: real `strategy` bot code (`_execute_trading_logic`, `_place_strategy_order`), real `IBConnectionManager` and `OrderService`; a throw-away script (not in the repo) fixed the strikes and the start price and ran the bot through a local relay port that aborts the bot's sockets while the Gateway keeps running (no 2FA). XSP 1 DTE (2026-12-22), sell put 730 / buy put 729, 1 contract, start -0.40, chase step 0.05, `max_price_adjustments: 2`, `price_adjustment_wait_seconds: 30`, outage 30 s right after the order was moved to -0.35.
+  - Error 201 first run (04:22 ET): IB rejected the combo ("Not allowed to open a position ... login to Client Portal and verify with the token we emailed you ... wait several minutes to re-transmit"). The bot handled it cleanly: position `CANCELLED`, "terminal state 'Inactive'", entry ended, nothing on IB's book. After the account owner logged into Client Portal the same order was accepted (no 201).
+  - Result with the order accepted: the order sat on IB's book at -0.40 (`Submitted`), was moved to -0.35 after 30 s, the connection was cut 3 s later. IB's book (seen from a second client) kept the order at -0.35 during the outage. The reconnect needed 3 attempts (waits of 5 s, 10 s and 20 s) and came back about 35 s after the drop, 5 s after the relay was reachable again. After it `OrderService` set the position back to `ENTRY_PENDING`, the bot found the order again by `orderRef` ("re-attached after reconnect: Submitted") and continued: -0.30 (adjustment 2/2). After the adjustments were used up the bot cancelled the order, and IB's book was empty at the end.
+  - Not covered: the test ran at 04:40 ET, **before the XSP session** (IB warning 399: the order is not sent to the exchange until 08:30 US/Central), so the order could not fill. The Gateway itself was not restarted (only the client sockets dropped).
+
+- [ ] **Order fills during Gateway downtime**
+  - Verify `strategy` bot behavior when the opening order fills while the connection is down: fill found after the reconnect (`Filled` on the new `Trade`, `avgFillPrice` present or missing), brackets placed on the live connection only, position `OPEN`.
+  - Needs the session open (09:30-16:00 ET) and a price the order can fill at (for example the same XSP spread near the bid/ask, accepting the small position and closing it by hand afterwards). The unit tests in `tests/test_strategy_bot.py` cover the logic, not IB.
 
 - [ ] **Half-dead Gateway recovery after host sleep**
   - Simulate host sleep / network freeze with `podman pause`.
