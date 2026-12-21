@@ -32,8 +32,8 @@ The schema is versioned (`SCHEMA_VERSION` in `framework/db_schema.py`, stored in
 - Python 3.12 target, asyncio, `ib_async` (pinned `<3` until the migration in `docs/todo.md`), Pydantic v2. No separate IB API (`ibapi`/`twsapi`) is needed or used.
 - Bots extend `BotBase`, live in `bots/<type>/` and are configured by `config/<instance>/<bot id>.yaml` whose `type:` equals the directory name.
 - Place orders only through `self.order_service`. Do not subscribe to `ib.errorEvent` in a bot; override `_on_ib_error`.
-- Paths in config and code must work on Windows and Linux: use forward slashes in YAML and `pathlib`/`os.path` in Python. Do not add backslash paths or `C:\` literals to code.
-- Target platforms: Windows (today) and Linux (planned: farm native under systemd, IB Gateway + IBC in rootless Podman containers, see `docs/linux-containers.md`). Prefer **Podman** over Docker.
+- Paths in config and code: use forward slashes in YAML and `pathlib`/`os.path` in Python. Do not add backslash paths or `C:\` literals to code.
+- Target platform: Linux (farm native under systemd, IB Gateway + IBC in rootless Podman containers, see `docs/linux-containers.md`). Prefer **Podman** over Docker.
 - Instances are `live` and `live-read` only.
 
 ## 4. Secrets

@@ -60,7 +60,7 @@ Edit `grace_seconds` and restart the farm. The restart is never earlier than the
 
 ### Restart command
 
-`restart_command` runs as the user of the farm. For the Quadlet units of [`linux-containers.md`](linux-containers.md) use `systemctl --user restart ib-gateway-<instance>.service`. It is split like a shell would split it, but no shell runs, so pipes and `&&` do not work. If it exits non-zero or takes longer than 120 s you get a "restart FAILED" message and the bot keeps monitoring. On Windows, where there is no container, leave it empty.
+`restart_command` runs as the user of the farm. For the Quadlet units of [`linux-containers.md`](linux-containers.md) use `systemctl --user restart ib-gateway-<instance>.service`. It is split like a shell would split it, but no shell runs, so pipes and `&&` do not work. If it exits non-zero or takes longer than 120 s you get a "restart FAILED" message and the bot keeps monitoring. Empty `restart_command`: alert only.
 
 ## 3. Alert samples
 

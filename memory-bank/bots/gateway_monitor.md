@@ -21,6 +21,6 @@ Observer: watches the IB Gateway the farm is connected to and reports on Telegra
 - Only the SPX lookup is used (the standalone probe also checks the account summary). On the shared `IB` the account summary request would clear `wrapper.acctSummary`, which `framework/account_service.py` reads.
 - A restart is a cold start: one 2FA approval on the phone. Measured 2026-12-20: 5 of 5 starts after a clean container stop needed it ([`docs/linux-containers.md`](../../docs/linux-containers.md), "Open points").
 - It does not replace the `telegram` bot's order, fill and daily-summary messages; that bot is no longer configured in any instance (see [telegram.md](telegram.md)).
-- `restart_command` runs as the farm's user: `systemctl --user ...` works when the Quadlet units belong to that user. Leave it empty on Windows.
+- `restart_command` runs as the farm's user: `systemctl --user ...` works when the Quadlet units belong to that user. Empty `restart_command` = alert only.
 - A farm that is hung is not watched (the bot runs inside it).
 - Verified 2026-12-20 on `live-read` with `podman pause` (details in [`docs/gateway_monitor.md`](../../docs/gateway_monitor.md), section 4): warning after about 70 s, restart after 331 s, 2FA approved, farm reconnected, all messages arrived. A restart takes up to one probe (about 50 s) longer than `grace_seconds`. Short laptop sleeps do not force the state; `podman pause` does.

@@ -28,14 +28,14 @@ Secret config sections:
 
 ## Platform
 
-| | Today | Planned |
-|---|---|---|
-| Runs on | Windows server (production), WSL2 Linux (development, no IB Gateway) | Linux: farm native under systemd, Gateway + IBC in rootless Podman containers (Quadlet) |
-| IB Gateway | Windows install `C:/Jts`, version 1050, bundled JRE | Container image `ghcr.io/gnzsnz/ib-gateway:10.50.1l` (both instances run with real logins; weekly stop Sunday 00:30 ET and start Sunday 12:00 Berlin by systemd timers, see [`docs/linux-containers.md`](../docs/linux-containers.md)) |
-| IBC | `C:/IBC` | IBC 3.24.2 inside that image (IBC archived 2026-09-01) |
-| Python | 3.12 target; test suite also passes on 3.14 | |
+| | Target Platform |
+|---|---|
+| Runs on | Linux: farm native under systemd, Gateway + IBC in rootless Podman containers (Quadlet) |
+| IB Gateway | Container image `ghcr.io/gnzsnz/ib-gateway:10.50.1l` (both instances run with real logins; weekly stop Sunday 00:30 ET and start Sunday 12:00 Berlin by systemd timers, see [`docs/linux-containers.md`](../docs/linux-containers.md)) |
+| IBC | IBC 3.24.2 inside the container image |
+| Python | 3.12 target; test suite also passes on 3.14 |
 
-Path rules: write paths in config with forward slashes. Python accepts them on Windows and Linux. Do not add new backslash paths.
+Path rules: write paths in config with forward slashes. Do not add backslash paths.
 
 The `twsapi/` (IB's API installer, ~112 MB) was deleted from the working tree and is gitignored. It was **not needed**: nothing imports `ibapi`, and `ib_async` implements the IB wire protocol itself (`ib_async/client.py` is its own replacement for `ibapi.client.EClient`). `ibapi` is not installed in the test environment and 121 of 123 tests passed before the last test changes.
 

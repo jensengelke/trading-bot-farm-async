@@ -30,5 +30,5 @@ Short on purpose. Finished work goes to [history.md](history.md) as one line. St
 
 - `config/live/ibc_config.ini` and `config/live-read/ibc_config.ini` are tracked and contain credentials fields with values. Do not print them; resolve per backlog item 3 (secrets in git).
 - Tests: `python -m pytest tests -q` gives 210 passed on `ib_async` 2.1.0. `python -m unittest discover -s tests` works too; the async tests are `IsolatedAsyncioTestCase`, so no pytest plugin is needed.
-- Paths in config use forward slashes (works on Windows and Linux).
+- Paths in config use forward slashes.
 - Exit conditions are prepared in the framework but not evaluated by any bot yet; the `optionomega` bot is a skeleton.

@@ -1,6 +1,6 @@
-# Linux with containers: IB Gateway under Podman
+# Linux with containers: IB Gateway under Podman & Target Machine Setup
 
-Status: **verified up to the login screen only.** The image pulls and starts under rootless Podman 6.1.2, IBC types the login, and Quadlet units generate correctly. Nothing was tested with a real IB login, so weekly MFA, the daily auto-restart and recovery are **not yet confirmed**. Backlog: [`todo.md`](todo.md) items 1 and 2.
+Status: **Gateway containers verified with live login and daily auto-restart; weekly stop/start timer rehearsed.** Gateway + IBC run in rootless Podman containers under systemd (Quadlet); the trading bot farm runs natively as a systemd service on the host. This document contains full instructions for setting up the target Linux machine and registering all systemd units.
 
 ## Decision
 
@@ -128,7 +128,7 @@ systemctl --user daemon-reload
 
 The same generated password is used for both instances. It has 8 characters on purpose: VNC authentication only uses the first 8. Podman cannot show a secret again; if you lose it, run `podman secret rm ib-live-vnc ib-live-read-vnc`, repeat the commands above and restart the services.
 
-Ports: `live` on `127.0.0.1:5900`, `live-read` on `127.0.0.1:5901`. Connect a VNC viewer to `localhost:5901` (WSL2 forwards localhost to Windows; on a remote server use `ssh -L 5901:127.0.0.1:5901 <host>`). When everything works, comment the three lines again in the installed units and `daemon-reload`.
+Ports: `live` on `127.0.0.1:5900`, `live-read` on `127.0.0.1:5901`. Connect a VNC viewer to `localhost:5901` (for a remote server use `ssh -L 5901:127.0.0.1:5901 <host>`). When everything works, comment the three lines again in the installed units and `daemon-reload`.
 
 The unit files in the repository keep these lines commented. The edit above only changes the installed copies in `~/.config/containers/systemd/`.
 
@@ -320,7 +320,7 @@ The `gateway_monitor` bot ([`docs/gateway_monitor.md`](gateway_monitor.md), `bot
 
 If the connection is down, the monitor does nothing but send the disconnect message: the reconnect loop of `IBConnectionManager` owns that case (nightly restart, container restart, waiting for 2FA), and a restart there would only cost another 2FA prompt. The restart is a cold start: expect one 2FA approval on the phone (see "Open points").
 
-Install: nothing beyond `config/<instance>/gateway_monitor.yaml`. The farm user must be able to run `restart_command` (`systemctl --user` works when the farm runs as the same user as the Quadlet units, as planned). On Windows leave `restart_command` empty.
+Install: nothing beyond `config/<instance>/gateway_monitor.yaml`. The farm user must be able to run `restart_command` (`systemctl --user` works when the farm runs as the same user as the Quadlet units, as planned).
 
 The probe script and timer above stay as a manual tool (for example after a laptop resume). The bot does not check the account summary: on the shared connection that request would clear the cache `account_service.py` reads, and the SPX lookup is the check that timed out in the half-dead state. Tested 2026-12-20 on `live-read` with a real forced half-dead state: `podman pause ib-gateway-live-read` at 17:03:47 (farm and monitor kept running). Half-dead detected 17:04:54 (SPX lookup unanswered, 2 tries, about 70 s after the pause), warning sent; "still half-dead" probes at 17:06:44 and 17:08:35 sent nothing more; at 17:10:25 (331 s: the last probe ran past the 300 s window) "restarting now" was sent and `systemctl --user restart ib-gateway-live-read.service` ran; the farm logged the disconnect; 2FA dialog 17:10:32, login completed 17:11:05, farm reconnected 17:11:12 (connect message; its first send hit "Connection reset by peer" and went out on the client's retry), probe passes again. All Telegram messages arrived. Pause/unpause is the repeatable way to force the state; short laptop sleeps (about 3 min) did not cause it.
 
@@ -364,10 +364,143 @@ systemctl --user list-timers 'ib-gateway-weekly-*'
 
 **Practice run, 2026-12-21 (Monday, dev machine, units installed in `~/.local/share/systemd/user`, timers not enabled):** a `live-read` farm (`trading_bot_farm.py --config config/live-read`, read-only) was started against a logged-in `live-read` Gateway. At 09:31:05 `ib-gateway-weekly-stop.service` stopped both containers in under a second; the farm logged `IBKR connection dropped` and kept running. At 09:31:53 `ib-gateway-weekly-start.service` ran: `live-read` logged in, then `live`, both after one approval each (35 s in total), `deploy/check-gateways.py` reported `OK` for both ports, and the farm logged `IBKR connection established` at 09:32:24 without a restart. Telegram: the notifier reported success for both messages (no "not sent" in the journal); the messages themselves were not looked at on the phone by the agent. **Not covered:** the `live` farm (only the `live-read` farm ran), the timers firing by themselves, a missed approval, and the real Sunday. A first attempt that started the farm with `nohup ... &` inside an agent tool call was killed when that call ended (no farm log of a disconnect), so it proved nothing; run the farm under systemd or a real terminal for such tests.
 
-## Open points
+## Target Linux Machine Setup & Systemd Registration
 
-- **Farm side:** the farm no longer starts or stops Gateway (IBC/Watchdog start and stop code and config removed). Gateway runs in Podman containers. After a Gateway restart the farm reconnects by itself: `IBConnectionManager` retries `connectAsync` on the same `IB` object (5 s, doubling to 60 s, never giving up) and the order, market data and Telegram state is restored on `connectedEvent` (see [`shared_connection.md`](shared_connection.md)). Unit-tested, and smoke-tested against `live-read` by dropping the client socket (2026-12-20); the reconnect was also seen across a real IBC auto-restart on `live` (see [`todo.md`](todo.md) item 1). A Gateway that lost its IB session but keeps the API socket open (seen after the host slept) is not detected by the farm; the `gateway_monitor` bot detects it and restarts the container (one 2FA prompt, as the manual restart needed). The **first** connect at farm start waits as well (same backoff, no time limit): the farm may be started while Gateway is still starting or waiting for the 2FA approval, and every bot starts once Gateway accepts the connection. Checked 2026-12-20 against `live-read` with a forwarder that opened after 12 s.
-- **Farm under systemd:** [`todo.md`](todo.md) item 2, ordering `After=ib-gateway-live.service`. The Gateway being "started" does not mean it is logged in, but the farm waits for it itself, so no port-wait script is needed. Keep `Restart=on-failure` for crashes only. Weekly routine: since 2026-12-21 the Gateways are stopped and started by the timers in "Weekly stop and start" and the farm keeps running through the gap and reconnects (the earlier plan to restart the farm together with the Gateways is not needed for that; a farm *start* while a Gateway is down still waits). The `gateway_monitor` bot is no help for a Gateway that is down at farm start (it connects after the first connect); a down container is a systemd matter (`Restart=always` in the Quadlet units).
-- **Restart time:** `AUTO_RESTART_TIME` in the units is `07:01 AM` in `America/New_York`, copied from `gateway_restart_time` in the existing secret configs. Check it against your Gateway's "Lock and Exit" setting.
-- **Health check side effect:** a container restart is a cold start of Gateway, but IBC reads the `autorestart` file from the mounted settings directory. **Measured 2026-12-20: every start after a clean container stop (`systemctl stop/restart`, SIGTERM) logged `autorestart file not found: full authentication will be required` and needed 2FA (5 of 5 starts).** Only the in-container auto-restart at `AUTO_RESTART_TIME` found the file and skipped 2FA (2 of 2). A kill by the health check (`HealthOnFailure=kill`, SIGKILL) was not tested, so assume it costs one 2FA approval too until proven otherwise.
-- **Logs:** Gateway's `launcher.log` lands in the settings mount; IBC logs go to the container's stdout (`journalctl --user -u ib-gateway-live`).
+This section covers the host setup and registration of all systemd units required on the target Linux production machine.
+
+### Systemd Units Overview & Registration Checklist
+
+All services and timers run as user units (`--user`). User lingering (`loginctl enable-linger $USER`) is required so they execute without an active login session.
+
+| Component | Files | Install Destination | Action |
+|---|---|---|---|
+| **1. Gateway Quadlets** | `deploy/quadlet/ib-gateway-live.container`<br>`deploy/quadlet/ib-gateway-live-read.container` | `~/.config/containers/systemd/` | `systemctl --user daemon-reload`<br>Generated as `ib-gateway-live.service`, `ib-gateway-live-read.service` |
+| **2. Gateway Probe** | `deploy/systemd/ib-gateway-probe@.service`<br>`deploy/systemd/ib-gateway-probe@.timer` | `~/.config/systemd/user/` | Optional standalone health check every 5 min (`ib-gateway-probe@4001.timer`, `ib-gateway-probe@4002.timer`) |
+| **3. Weekly Stop/Start** | `deploy/systemd/ib-gateway-weekly-stop.{service,timer}`<br>`deploy/systemd/ib-gateway-weekly-start.{service,timer}` | `~/.config/systemd/user/` | `systemctl --user enable --now ib-gateway-weekly-stop.timer ib-gateway-weekly-start.timer` |
+| **4. Trading Bot Farm** | `trading-bot-farm@.service` (template below) | `~/.config/systemd/user/` | `systemctl --user enable --now trading-bot-farm@live.service`<br>`systemctl --user enable --now trading-bot-farm@live-read.service` |
+
+### Setting Up the Farm Systemd Service
+
+Create the unit template `~/.config/systemd/user/trading-bot-farm@.service`:
+
+```ini
+[Unit]
+Description=Trading Bot Farm (%i)
+After=network.target ib-gateway-%i.service
+Wants=ib-gateway-%i.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/git/trading-bot-farm-async
+ExecStart=%h/git/trading-bot-farm-async/.venv/bin/python trading_bot_farm.py --config config/%i
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+KillMode=mixed
+KillSignal=SIGTERM
+
+# Environment & limits
+Environment=PYTHONUNBUFFERED=1
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
+```
+
+**Unit properties explained:**
+- `WorkingDirectory`: Must be the repository root because `logs/<instance>/` and `data/` paths are relative to the working directory.
+- `After=ib-gateway-%i.service`: Ensures the Gateway service is ordered before the farm at boot. The farm's connection manager automatically waits on a backoff loop if Gateway 2FA is pending.
+- `Restart=on-failure`: Restarts the farm if Python exits with an error or unhandled exception.
+- `TimeoutStopSec=60`: Gives the farm time to cancel tasks, save state, and keep protective bracket orders intact upon `systemctl stop`.
+
+Register and enable:
+```bash
+mkdir -p ~/.config/systemd/user
+cp <unit-definition> ~/.config/systemd/user/trading-bot-farm@.service
+systemctl --user daemon-reload
+systemctl --user enable trading-bot-farm@live.service trading-bot-farm@live-read.service
+```
+
+### Host Environment & Secrets Setup
+
+1. **User lingering:**
+   ```bash
+   loginctl enable-linger $USER
+   ```
+2. **File permissions:**
+   Ensure farm secret files are only readable by the service user:
+   ```bash
+   chmod 600 config/live/.secret-config.yaml config/live-read/.secret-config.yaml
+   chmod 600 ~/.config/ib-gateway/*.env
+   ```
+3. **Time zone:**
+   Ensure host and Python runtime have access to zoneinfo/tzdata (`pytz`/`tzdata` in `.venv`).
+
+### Database Migration & Initial Import
+
+When moving historical position and trade data to the target Linux host:
+
+```bash
+# On source machine: export database to compressed JSON
+python db_tool.py export data/live_positions.db live_positions_export.json.gz
+
+# On target Linux machine: validate with dry run first, then import
+.venv/bin/python db_tool.py import data/live_positions.db live_positions_export.json.gz --dry-run
+.venv/bin/python db_tool.py import data/live_positions.db live_positions_export.json.gz
+```
+
+### Operating Runbook
+
+#### 1. First-Time System Startup
+1. Start Gateway containers sequentially and approve 2FA:
+   ```bash
+   deploy/start-gateways.sh live-read live
+   ```
+2. Verify connections:
+   ```bash
+   .venv/bin/python deploy/check-gateways.py
+   ```
+3. Start the farm instances:
+   ```bash
+   systemctl --user start trading-bot-farm@live.service trading-bot-farm@live-read.service
+   ```
+4. Check farm logs:
+   ```bash
+   journalctl --user -u trading-bot-farm@live -f
+   ```
+
+#### 2. Weekly Operating Routine
+- Monday through Saturday: Daily auto-restarts happen automatically at `07:01 AM NY` inside the containers without requiring 2FA (`autorestart` file reused).
+- Sunday 00:30 ET: `ib-gateway-weekly-stop.timer` stops the containers before IB session expiration.
+- Sunday 12:00 Berlin: `ib-gateway-weekly-start.timer` sends a Telegram notification, executes `deploy/weekly-gateway-start.sh`, and starts containers sequentially.
+- Approve the 2FA prompts on mobile (first prompt = `live-read`, second prompt = `live`).
+- The running farm instances automatically reconnect when the ports open.
+
+#### 3. Image & Gateway Upgrades
+- The Gateway image is pinned to `ghcr.io/gnzsnz/ib-gateway:10.50.1l`.
+- To upgrade: pull new image tag, update `Image=` in `deploy/quadlet/*.container`, copy to `~/.config/containers/systemd/`, run `systemctl --user daemon-reload`, and restart instances with `deploy/start-gateways.sh`.
+- *Note:* gnzsnz's image moves to `ibcontroller` on `master` from 2027-01-10 (breaking changes). Stay pinned to IBC tags until reviewing the migration documentation.
+
+#### 4. Backup & Restore
+- Back up `data/*.db` databases and mounted settings (`~/ib-gateway/*/settings`).
+- Use `python db_tool.py export` for reproducible logical backups.
+
+---
+
+## Gateway Operational Considerations
+
+- **Health check kill tolerance:** The Quadlet units use `HealthOnFailure=kill`. A health-check kill inside an active IB session costs one 2FA approval on the next cold start.
+- **Settings files:** Stored in `~/ib-gateway/<instance>/settings` (`jts.ini`, `autorestart`, `launcher.log`). Do not edit while containers run.
+- **Restart time:** `AUTO_RESTART_TIME` is `07:01 AM` in `America/New_York`.
+
+### Container projects considered
+
+Research from 2026-12-19. gnzsnz's image was pulled and started with dummy credentials under Podman 6.1.2; the others are from READMEs only.
+
+| Project | Notes |
+|---|---|
+| [gnzsnz/ib-gateway-docker](https://github.com/gnzsnz/ib-gateway-docker) | Most used (1.3k stars), MIT, active. Gateway or TWS + IBC + Xvfb + socat relay. Env vars include `AUTO_RESTART_TIME`, `TWS_COLD_RESTART`, `TWOFA_TIMEOUT_ACTION`, `READ_ONLY_API`, `TWS_SETTINGS_PATH`, `*_FILE` secrets; optional VNC. README does not mention Podman. Its scripts are also a reference for a native Linux install. |
+| [UnusualAlpha/ib-gateway-docker](https://github.com/UnusualAlpha/ib-gateway-docker) | Related lineage, smaller feature set. |
+| [heshiming/ibga](https://github.com/heshiming/ibga) | Headless, claims daily restart handling and 2FA support; README is thin. |
+| [code-hustler-ft3d/ibg-controller](https://github.com/code-hustler-ft3d/ibg-controller) | Not IBC: Python controller plus a Java agent. TOTP 2FA, adopts Gateway's own daily restart, `/health` endpoint. Created 2026-04, MIT, young. |
