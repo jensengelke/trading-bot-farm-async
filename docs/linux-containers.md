@@ -305,7 +305,7 @@ systemctl --user enable --now ib-gateway-probe@4001.timer
 loginctl enable-linger "$USER"      # so user timers run without a login session
 ```
 
-Tested 2026-12-20 on the dev machine: against logged-in `live` it prints `OK port=4001 accounts=U... spx_conId=416904` in under a second; against a stopped Gateway it fails after 3 attempts (about 40 s) with exit 1. The timer ran by itself (30 s after start, then every 5 minutes). Not yet exercised: the half-dead state itself (it needs a Gateway that lost its IB session; the unit tests simulate it) and a real alert.
+Tested 2026-12-20 on the dev machine: against logged-in `live` it prints `OK port=4001 accounts=U... spx_conId=416904` in under a second; against a stopped Gateway it fails after 3 attempts (about 40 s) with exit 1. The timer ran by itself (30 s after start, then every 5 minutes). On 2026-12-21 against a paused container (`podman pause ib-gateway-live-read`) it failed at the `connect` step after 2 attempts with exit 1 (the frozen process does not answer the API handshake) and passed again after the container was restarted ([`docs/gateway_monitor.md`](gateway_monitor.md), section 4). Not exercised: a Gateway that accepts the connection but has lost IB's servers (the unit tests simulate it) and a real alert from the timer.
 
 A failed run of the timer unit only puts `ib-gateway-probe@4001.service` into the `failed` state; nothing watches that. For alerting and the restart use the `gateway_monitor` bot below instead of the timer.
 

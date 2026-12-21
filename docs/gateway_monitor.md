@@ -83,6 +83,23 @@ Force the half-dead state with `podman pause ib-gateway-<instance>` (the process
 
 `podman pause ib-gateway-live-read` at 17:03:47 (farm and monitor kept running). Half-dead detected 17:04:54 (SPX lookup unanswered, 2 tries, about 70 s after the pause), warning sent; "still half-dead" probes at 17:06:44 and 17:08:35 sent nothing more; at 17:10:25 (331 s: the last probe ran past the 300 s window) "restarting now" was sent and `systemctl --user restart ib-gateway-live-read.service` ran; the farm logged the disconnect; 2FA dialog 17:10:32, login completed 17:11:05, farm reconnected 17:11:12 (connect message; its first send hit "Connection reset by peer" and went out on the client's retry), probe passes again. All Telegram messages arrived. Pause/unpause is the repeatable way to force the state; short laptop sleeps (about 3 min) did not cause it.
 
+Second run on 2026-12-21 (`live-read`, farm started fresh, default `grace_seconds` 300):
+
+| Time | Event |
+|---|---|
+| 10:47:44 | `podman pause ib-gateway-live-read` |
+| 10:47:45 | `deploy/probe-gateway.py --port 4002 --attempts 2 --retry-delay 5 --timeout 10`: both attempts fail at `connect` ("no answer within 15s", the frozen process never answers the API handshake), prints `FAIL port=4002 connect: ...`, exit code 1, 25 s in total |
+| 10:48:31 / 10:49:01 | monitor: SPX lookup unanswered, two tries; "half-dead" warning (about 80 s after the pause). The window started here |
+| 10:50:52, 10:52:42 | "still half-dead", no further message |
+| 10:54:32 | 331 s after the window started: "restarting the container", `systemctl --user restart ib-gateway-live-read.service`, farm logged the disconnect |
+| 10:54:37, 10:54:51, 10:55:15 | reconnect attempts (5 s, 10 s, 20 s backoff) while the container was starting |
+| about 10:55 | 2FA approved on the phone, `IBKR connection established` at 10:55:19, all bots running again |
+| 11:00 | `deploy/probe-gateway.py --port 4002` against the restarted Gateway: `OK` (all three steps), exit 0 |
+
+The error log of the monitor held only the expected warnings; no "Telegram message was not delivered" or "Telegram send failed" entry (the bot logs those when a send fails). The farm was stopped with `SIGTERM` afterwards (clean exit).
+
+Two things to know about the standalone probe against a **paused** container: it fails at `connect`, not at the account summary or the SPX lookup, because the frozen process does not answer the API handshake. The monitor, which already holds an open connection, fails at the SPX lookup. Both report the failure; the probe's later steps are only reached by a Gateway that accepts the connection but has lost IB's servers (not reproducible with `podman pause`, covered by the unit tests).
+
 A short laptop sleep (about 3 minutes) did not produce the state; after a longer sleep `live-read` was half-dead on 2026-12-19.
 
 ## 5. Relation to other parts

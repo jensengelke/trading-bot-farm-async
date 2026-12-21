@@ -36,10 +36,11 @@ Items to verify, simulate, or rehearse in development and testing environments:
   - Verify `strategy` bot behavior when the opening order fills while the connection is down: fill found after the reconnect (`Filled` on the new `Trade`, `avgFillPrice` present or missing), brackets placed on the live connection only, position `OPEN`.
   - Needs the session open (09:30-16:00 ET) and a price the order can fill at (for example the same XSP spread near the bid/ask, accepting the small position and closing it by hand afterwards). The unit tests in `tests/test_strategy_bot.py` cover the logic, not IB.
 
-- [ ] **Half-dead Gateway recovery after host sleep**
+- [x] **Half-dead Gateway recovery after host sleep** (tested 2026-12-21 on `live-read` with `podman pause`; details in [`docs/gateway_monitor.md`](gateway_monitor.md), section 4)
   - Simulate host sleep / network freeze with `podman pause`.
   - Verify `gateway_monitor` bot detects unresponsive SPX contract lookup, sends warning, triggers container restart after `grace_seconds` (default 5 min), and farm reconnects after 2FA.
   - Verify standalone probe (`deploy/probe-gateway.py`) reports failure accurately.
+  - Result: pause 10:47:44; the standalone probe failed with exit 1 (at `connect`: a frozen process does not answer the handshake); the monitor's SPX lookup failed twice and the half-dead warning came at 10:49:01; no further messages while half-dead; at 10:54:32 (331 s after the window started) it restarted the container; 2FA approved, farm reconnected 10:55:19, probe OK again, no error in the logs besides the expected warnings. Telegram delivery was checked via the log only (no send-failure entry), not on the phone. Not covered: the `live` instance, and a Gateway that accepts the connection but has lost IB's servers (only unit-tested).
 
 - [ ] **BAG execution reports & bracket (TP/SL) behavior**
   - Paper-validate multi-leg combo execution and bracket order handling.
