@@ -70,8 +70,9 @@ Code and configuration changes for the framework and bots:
   - Handle `OrderStatus` numeric fields defaulting to `None` instead of `0.0` (`status.filled`, `status.remaining`, `status.avgFillPrice`, `status.lastFillPrice`) in `framework/order_service.py` (around lines 534–597) and `framework/limit_chaser.py`.
   - Add unit tests for `None` status fields, run full test suite on `ib_async` 3.x, and update `requirements.txt` to unpin `>=3`.
 
-- [ ] **Rotate the IB credentials that were committed in `ibc_config.ini`**
-  - The files `config/live/ibc_config.ini` and `config/live-read/ibc_config.ini` are removed from the tree (2026-12-21), but `IbLoginId` and `IbPassword` still have values in git history (first commit `4226a1f`). Change the IB password (and username if it is a real login) for both accounts, update the Podman secrets, and rewrite history or keep the repository private.
+- [x] **Rotate the IB credentials that were committed in `ibc_config.ini`**
+  - The files `config/live/ibc_config.ini` and `config/live-read/ibc_config.ini` are removed from the tree (2026-12-21), but `IbLoginId` and `IbPassword` still have values in git history (first commit `4226a1f`). Change the IB password (and username if it is a real login) for both accounts, update the Podman secrets, and rewrite history or keep the repository private. 
+  - No credential rolling necessary. These were just the default values of config.ini and never valid for any account.
 
 - [ ] **Wire exit conditions into strategies**
   - Connect `framework/exit_conditions.py` evaluation into `strategy` bot and future trading strategies.
