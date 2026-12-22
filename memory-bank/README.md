@@ -33,6 +33,7 @@ Read the first group at the start of every task. Read the second group only when
 | [bots/gateway_monitor.md](bots/gateway_monitor.md) | `gateway_monitor` bot |
 | [bots/telegram.md](bots/telegram.md) | `telegram` bot (not configured in any instance) |
 | [bots/dax_spread_observation.md](bots/dax_spread_observation.md) | `dax_spread_observation` bot |
+| [bots/dax_income.md](bots/dax_income.md) | `dax_income` bot |
 | [history.md](history.md) | Dated log of completed work. Not needed for normal tasks |
 
 Related material outside the memory bank:

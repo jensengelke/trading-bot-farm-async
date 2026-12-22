@@ -1,0 +1,32 @@
+# DAX Income Bot Configuration for main (spec: docs/DAX_Income_strategy.md)
+type: "dax_income"
+name: "DAX Income"
+connection: "dax_strategy"   # telegram.connections.dax_strategy in .secret-config.yaml (own bot, own token)
+account: "U10702503"
+
+symbol: "DAX"
+exchange: "EUREX"
+currency: "EUR"
+trading_class: "ODAX"
+combo_exchange: "SMART"
+market_data_type: 3          # live where subscribed, delayed otherwise
+
+# Schedule (Europe/Berlin)
+proposal_time: "10:00"
+proposal_cutoff: "17:00"
+vix_alarm_time: "22:30"      # after the US close; VIX9D above VIX -> alarm message
+
+# Entry conditions
+vdax_max: 30.0
+rsi_min: 30.0
+rsi_max: 70.0
+max_tranches: 4
+
+# Candidate selection
+delta_min: 0.095
+delta_max: 0.11
+wing_width: 250.0
+min_credit: 11.60            # mid, index points
+nav_per_contract: 25000.0
+take_profit_price: 1.0
+accept_valid_seconds: 300

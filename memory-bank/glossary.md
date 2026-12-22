@@ -9,7 +9,7 @@
 | **Bot id** | The bot YAML file name without `.yaml`. Used in logs, `orderRef` and the database. |
 | **System config** | `config.yaml` (public) deep-merged with `.secret-config.yaml` (secret wins). Validated by `ConfigModel`. |
 | **Bot config** | `config/<instance>/<bot id>.yaml`. Every `*.yaml` except `config.yaml` and `.secret-config.yaml` is a bot. Rename a file to something else (for example `.bak`) to disable a bot. |
-| **bot / main** | The two instances in use. `bot` trades (port 4001); `main` observes and will run `dax_income` (port 4002, separate IB user). |
+| **bot / main** | The two instances in use. `bot` trades (port 4001); `main` observes and runs `dax_income` (port 4002, separate IB user). |
 | **IB Gateway / TWS** | Interactive Brokers' headless / full desktop API server. The farm connects to it by socket. |
 | **IBC** | "IB Controller": automates Gateway login and dialogs inside the Gateway container. Its repository was archived in September 2026. |
 | **Watchdog** | `ib_async.Watchdog`: legacy farm-side component that started/killed Gateway; removed from the farm (Gateway now runs standalone in containers). |

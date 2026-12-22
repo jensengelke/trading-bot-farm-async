@@ -7,7 +7,7 @@ An instance is a directory under `config/`. Only two exist. The former `demo` an
 | Instance | Purpose | IB Gateway port | client_id | IB user | Database | Bots (YAML files) |
 |---|---|---|---|---|---|---|
 | `bot` | Trading | 4001 | 1 | configured in Gateway Podman unit/env | `data/bot_positions.db` | `strategy_fkk`, `strategy_jadelizzard`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
-| `main` | Observation (`dax_spread_monitor`), planned `dax_income`; separate IB user | 4002 | 1 | configured in Gateway Podman unit/env | `data/main_positions.db` | `dax_spread_monitor`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
+| `main` | Observation (`dax_spread_monitor`) and `dax_income`; separate IB user | 4002 | 1 | configured in Gateway Podman unit/env | `data/main_positions.db` | `dax_spread_monitor`, `dax_income`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
 
 Both connect to `127.0.0.1` today. Files ending in `.bak` are disabled bots (not `*.yaml`, so not discovered).
 
@@ -50,7 +50,7 @@ python -m venv venv && pip install -r requirements.txt pytest
 deploy/update-requirements.sh                              # upgrade all packages, pip check, run tests (--no-tests to skip)
 
 python trading_bot_farm.py --config config/bot            # run an instance
-python -m pytest tests -q                                  # 240 passed; unittest also works
+python -m pytest tests -q                                  # 335 passed; unittest also works
 python show_db.py data/bot_positions.db                   # inspect a database (full dump)
 python show_db.py data/bot_positions.db --summary         # open positions, legs, net leg quantities
 python db_tool.py export data/bot_positions.db out.json.gz

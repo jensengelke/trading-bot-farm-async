@@ -92,9 +92,9 @@ Settings for periodic custom rule evaluations (Phase 2):
    - For direct messages: message `@userinfobot` or check `https://api.telegram.org/bot<TOKEN>/getUpdates`.
    - For groups/channels: add the bot as administrator, post a test message, and retrieve the negative channel ID (e.g. `-100...`) via `getUpdates`.
 
-### Step 1b: Second bot for confirmations (planned `dax_income` bot)
+### Step 1b: Second bot for confirmations (`dax_income` bot)
 
-A bot that reads button taps polls `getUpdates`, and Telegram allows **one** poller per token (a second one gets HTTP 409). So the confirmation bot needs its **own** bot and token; the notification bot above keeps its token.
+A bot that reads button taps polls `getUpdates`, and Telegram allows **one** poller per token (a second one gets HTTP 409). So the confirmation bot (`dax_income`, connection `dax_strategy` in `config/main`) needs its **own** bot and token; the notification bot above keeps its token.
 
 1. In Telegram open **@BotFather**, send `/newbot`, give it a display name and a username ending in `bot`. Copy the token it returns (do not paste it into chats, issues or logs).
 2. Send `/setjoingroups` to @BotFather, pick the new bot and choose **Disable**, so nobody can add it to a group.
@@ -108,7 +108,7 @@ telegram:
     default:            # notifications, existing
       token: "..."
       chat_id: "..."
-    confirm:            # confirmations, new bot
+    dax_strategy:       # confirmations, new bot
       token: "..."
       chat_id: "123456789"   # your private chat id, positive number
 ```
