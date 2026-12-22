@@ -82,7 +82,8 @@ Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 
 ## Known gaps
 
-None recorded.
+- **False `PROTECTION REJECTED` after a close (found 2026-12-22 on paper, not fixed):** `OrderService._on_error` calls the protection-rejected listeners for every IB error on a take profit or stop loss order, including 202 "Order Canceled", which IB sends when `_cancel_remaining_orders` cancels them after a closing fill. Also, the listeners are global: the `optionomega` bot (`bots/optionomega/bot.py`, `_on_protection_rejected`) reacts to orders of other bots (`strategy_demo`), logs CRITICAL and sets `_protection_failed`, which stops its entries until the farm restarts. Fix idea: ignore 202 (and other informational codes) for orders that are already `Cancelled`/their position `CLOSED`, and let a bot react only to its own `bot_id`. No test covers the listener yet.
+- **Silent missing market data (found 2026-12-22):** a `reqMktData` without ticks leaves only `last=None, close=None` in the bot log. On the paper Gateway the cause was IB error 10197, which appeared neither in the bot log nor in the system log of that run (reproduced with a separate read-only client). See `docs/todo.md`.
 
 ## Extending
 

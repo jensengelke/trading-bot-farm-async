@@ -1,0 +1,209 @@
+# OptionOmega bot sample for the PAPER instance "demo" (config/demo).
+# Bot id = file name (optionomega_demo). Run: python trading_bot_farm.py --config config/demo
+# Reference: docs/optionomega.md, memory-bank/bots/optionomega.md. The schema is strict: an unknown
+# key (or one of the backtest-only / slippage keys) stops the bot at startup.
+#
+# This sample: XSP 0 DTE put credit spread (sell the 20 delta put, buy the put 5 points lower),
+# entered once per day inside a floating window. After the fill the bot places a GTC take profit
+# and stop loss (one OCA group), and closes the whole position 30 minutes before the expiry session
+# ends if neither was hit. Every option of the bot appears below; alternatives are commented out.
+#
+# Prices: the combo price is signed like an IB BUY combo: a credit is negative, a debit positive.
+# All times are America/New_York (not configurable).
+
+# Bot type, must be "optionomega" (selects bots/optionomega/).
+type: optionomega
+# Free label for logs and reports.
+name: "XSP 0DTE put credit spread (paper demo)"
+# true  = run conditions, strike selection and pricing, log the result, send NO order and create
+#         no position (the day's entry latch is still used up). Start with true.
+# false = place real orders (paper here).
+test_mode: false
+
+# ---------------------------------------------------------------------------------------------
+# Underlying
+# ---------------------------------------------------------------------------------------------
+underlying:
+  ticker: XSP         # symbol
+  sec_type: IND       # IND = index, STK = stock/ETF (default IND)
+  exchange: CBOE      # CBOE for index options, SMART for stocks (default SMART)
+  currency: USD       # default USD
+# alternative: a stock or ETF
+# underlying:
+#   ticker: SPY
+#   sec_type: STK
+#   exchange: SMART
+#   currency: USD
+
+# ---------------------------------------------------------------------------------------------
+# Legs (at least 1, ids unique)
+# ---------------------------------------------------------------------------------------------
+# id:     label, also used as parent reference.
+# action: buy | sell
+# right:  call | put
+# qty:    contracts of this leg per spread (>= 1, default 1)
+# dte:    target days to expiration of this leg (>= 0). Legs may differ (calendars, diagonals).
+# strike: how the strike is found, one of
+#   {type: delta, value: 20}                                  nearest listed strike to this absolute
+#                                                             delta (1 and below = fraction, above = percent)
+#   {type: underlying_offset, value: -10}                     underlying price + value points
+#   {type: fixed_strike, value: 600}                          exactly this strike
+#   {type: offset, parent: <leg id>, value: -5, exact: true}  parent's strike + value points. exact true =
+#                                                             that strike must exist, else no entry;
+#                                                             false = nearest listed strike
+legs:
+  - id: short_put
+    action: sell
+    right: put
+    qty: 1
+    dte: 0
+    strike:
+      type: delta
+      value: 20
+
+  - id: long_put
+    action: buy
+    right: put
+    qty: 1
+    dte: 0
+    strike:
+      type: offset
+      parent: short_put
+      value: -5
+      exact: true
+
+# true  = only an expiration exactly `dte` days ahead, otherwise no entry.
+# false (default) = the nearest listed expiration (never in the past).
+use_exact_dte: true
+# Rounds strikes from underlying_offset and non-exact offset to a multiple of this value
+# (for example 5.0) before snapping to a listed strike. null = no rounding.
+round_strikes_to_nearest: null
+
+# ---------------------------------------------------------------------------------------------
+# Allocation
+# ---------------------------------------------------------------------------------------------
+allocation:
+  mode: fixed_quantity    # only mode today
+  quantity: 1             # spreads per entry (>= 1)
+  max_open_positions: 1   # no new entry while this many positions of this bot are open (>= 1)
+
+# ---------------------------------------------------------------------------------------------
+# Entry
+# ---------------------------------------------------------------------------------------------
+entry:
+  # Which days qualify.
+  #   daily          Monday to Friday
+  #   weekly         only the listed `days`: Mon Tue Wed Thu Fri
+  #   specific_dates only the listed `dates` ("YYYY-MM-DD")
+  #   monthly        accepted, but every day qualifies today: use specific_dates for a monthly plan
+  frequency:
+    type: weekly
+    days: [Mon, Tue, Wed, Thu, Fri]
+    # dates: ["2026-12-28", "2027-01-04"]     (for type: specific_dates)
+  # Dates ("YYYY-MM-DD") on which no entry is made, whatever the frequency says.
+  blackout_dates: ["2026-12-25"]
+
+  # When to enter. At most ONE entry per trading day (a daily latch in the database; it is used up
+  # as soon as the conditions are met, even if strikes or prices then make the entry fail).
+  # Either fixed times ("HH:MM", New York time, must match the minute; several allowed) ...
+  times: []
+  #times: ["10:30"]
+  # ... or a floating window: from min_time on, every cycle (60 s) checks the conditions and enters
+  # as soon as they hold, until max_time. Floating entry cannot be combined with more than one time.
+  floating_entry:
+    enabled: true
+    min_time: "10:00"
+    max_time: "11:00"
+
+  # Entry conditions (optional, ALL must hold). `direction` is required for every one of them.
+  #   underlying_intraday_move  up: price at least `threshold` PERCENT above today's open, down: below it
+  #   SMA                       up: price above the daily SMA of `period`, down: below
+  #   VIX                       up: VIX at or above `threshold`, down: at or below
+  # unit "percent" (default) is the only one built, timeframe "daily" (default) as well.
+  conditions: []
+  #conditions:
+  #  - type: underlying_intraday_move
+  #    direction: up
+  #    unit: percent
+  #    threshold: 0.3          # 0.3 %
+  #  - type: SMA
+  #    direction: up
+  #    period: 5
+  #    timeframe: daily
+  #  - type: VIX
+  #    direction: down
+  #    threshold: 25
+
+  # Premium filter on the sampled combo mid price. Use ONE family; mixing both is rejected at startup.
+  # Explicit family (magnitudes, >= 0). A credit quote is checked against the credit pair, a debit
+  # quote against the debit pair; a side without any bound is not traded. null = no bound.
+  min_credit_for_open: 0.20
+  max_credit_for_open: 2.00
+  min_debit_for_open: null
+  max_debit_for_open: null
+  # OptionOmega family: one pair of magnitudes for credit or debit alike.
+  option_omega_min_entry_premium: null
+  option_omega_max_entry_premium: null
+
+  # Quote quality guard for entry and for the deadline close (optional, defaults shown).
+  quote_filter:
+    max_quote_age_seconds: 5.0      # reject quotes older than this
+    max_leg_bid_ask_width: 0.50     # reject a leg whose bid-ask spread is wider than this
+
+  # Entry limit order (required block).
+  execution:
+    order_type: limit               # only "limit"
+    mid_sampling_seconds: 10.0      # average the combo mid price over this long to get the anchor (>= 0)
+    starting_offset: 0.00           # first limit = anchor + this (>= 0, moves towards a fill)
+    price_increment: 0.01           # price step towards a fill per attempt
+    wait_seconds: 20.0              # wait before each step
+    max_attempts: 5                 # attempts, then the order is cancelled
+    max_adverse_price_change: 0.05  # the limit never moves further than this from the anchor
+
+# ---------------------------------------------------------------------------------------------
+# Exit orders after the fill: GTC orders at IB, one OCA group (one fills, the other is cancelled).
+# Both blocks are optional (null = no such order). Both are measured from the signed fill price E.
+# type percent          p % of abs(E): credit E = -1.00, value 50 -> take profit at -0.50
+#                       (buy back for 0.50), stop loss at 100 -> -2.00 (buy back for 2.00)
+# type fixed_premium    x points: credit E = -1.00, value 0.30 -> take profit at -0.70
+# type closing_premium  the price paid to close, as a positive number: take profit 0.25 -> -0.25,
+#                       stop loss 2.00 -> -2.00 (for a credit; it must lie beyond E, else placing the order fails)
+# ---------------------------------------------------------------------------------------------
+profit_target:
+  type: percent
+  value: 50
+
+stop_loss:
+  type: percent
+  value: 100
+  order_type: stop              # stop | stop_limit
+  # IB trigger method of the stop: default, double_bid_ask, last, double_last, bid_ask,
+  # last_or_bid_ask, midpoint
+  trigger_method: default
+  # Only for order_type stop_limit (then required): the limit lies this far beyond the stop price.
+  stop_limit_offset: null
+
+# ---------------------------------------------------------------------------------------------
+# Exit rules
+# ---------------------------------------------------------------------------------------------
+exit:
+  # true = close the whole position this many minutes before the session close of the
+  # first-expiring leg (a soft exit: limit order from the mid price down towards the natural
+  # price, the TP/SL orders are cancelled first). It needs the minutes and `execution` below.
+  # With it on, an entry is rejected when IB does not list the session close of that expiry date.
+  close_full_position_before_first_leg_expires: true
+  close_full_position_before_first_leg_expires_minutes: 30
+
+  # Extra condition-based exits. NOT built yet: anything but [] stops the bot at startup.
+  managed_exits: []
+
+  # How often open positions are checked (and entry is evaluated).
+  monitoring:
+    interval_seconds: 60.0
+    align_to_minute: true       # wake at the next multiple of interval_seconds of the clock
+
+  # Limit order chase of the deadline close (required when the deadline close is on).
+  execution:
+    price_increment: 0.01       # step towards the natural price per attempt
+    wait_seconds: 20.0
+    max_attempts: 5

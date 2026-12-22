@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Force a restart of one Gateway container (for example a half-dead one) and wait until it is
 # logged in again, i.e. until you approved its 2FA prompt.
-# Usage: deploy/force-gateway-restart.sh <bot|main>
+# Usage: deploy/force-gateway-restart.sh <bot|main|demo>
 # Env:   LOGIN_TIMEOUT seconds to wait for the login (default 600)
 #
 # A running farm needs no stop: it reconnects by itself once the Gateway is back.
@@ -12,13 +12,15 @@ set -uo pipefail
 LOGIN_TIMEOUT="${LOGIN_TIMEOUT:-600}"
 inst="${1:-}"
 case "$inst" in
-	live | main) ;;
-	*) echo "usage: $0 <bot|main>" >&2; exit 2 ;;
+	bot | main | demo) ;;
+	*) echo "usage: $0 <bot|main|demo>" >&2; exit 2 ;;
 esac
 unit="ib-gateway-${inst}.service"
 
 api_open_in_container() {
-	podman exec "ib-gateway-$1" bash -c 'timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/4001"' 2>/dev/null
+	local port=4001	# live Gateway API port inside the container; the paper Gateway (demo) uses 4002
+	[ "$1" = demo ] && port=4002
+	podman exec "ib-gateway-$1" bash -c "timeout 2 bash -c 'exec 3<>/dev/tcp/127.0.0.1/$port'" 2>/dev/null
 }
 
 echo ">> restarting $unit. Approve the 2FA prompt on your phone when it arrives."

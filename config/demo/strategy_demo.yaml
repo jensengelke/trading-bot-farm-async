@@ -1,0 +1,161 @@
+# Strategy bot sample for the PAPER instance "demo" (config/demo).
+# Bot id = file name (strategy_demo). Run: python trading_bot_farm.py --config config/demo
+# Reference: docs/strategy.md, docs/entry_conditions.md. The schema is strict: an unknown key stops the bot.
+#
+# This sample: XSP 0 DTE put credit spread, sell the 0.30 delta put, buy the put 3 points lower.
+# GTC take profit and stop loss are placed after the fill, and an exit condition closes the spread
+# early when its position delta grows (= the market falls towards the short put).
+# Every option of the bot appears below. Options marked "alternative" are commented out.
+
+# Bot type, must be "strategy" (selects bots/strategy/).
+type: strategy
+
+# true  = evaluate and log everything (conditions, strikes, mid price) but place NO order.
+# false = place real orders (on paper here). Start with true to see that strikes and prices look right.
+test_mode: false
+
+# ---------------------------------------------------------------------------------------------
+# Underlying
+# ---------------------------------------------------------------------------------------------
+# "Index" (SPX, XSP, NDX, RUT ...) or "Stock" (AAPL, TSLA ...).
+underlying_type: Index
+# Symbol of the underlying. XSP = 1/10 of SPX, cash settled, small enough for a paper test.
+underlying_symbol: XSP
+# Exchange of the underlying: CBOE for index options, SMART for stocks. Default SMART.
+underlying_exchange: CBOE
+
+# ---------------------------------------------------------------------------------------------
+# Expiration
+# ---------------------------------------------------------------------------------------------
+# Days to expiration, 0 to 365. 0 = expires today, so the position is gone by the end of the session.
+dte: 0
+# true  = only the expiration exactly dte days ahead, otherwise no trade.
+# false (default) = take the closest available expiration.
+use_exact_dte: true
+
+# ---------------------------------------------------------------------------------------------
+# Schedule
+# ---------------------------------------------------------------------------------------------
+# Days on which an entry is tried: Monday ... Sunday (full English names, at least one).
+entry_days:
+  - Monday
+  - Tuesday
+  - Wednesday
+  - Thursday
+  - Friday
+# Times "HH:MM" (24 h clock, at least one) in `timezone` at which an entry is tried.
+# To test right now, put a time a few minutes ahead (the bot sleeps until the next listed time).
+entry_times:
+  - "13:15"
+# IANA time zone of entry_days and entry_times. Default America/New_York.
+timezone: America/New_York
+
+# ---------------------------------------------------------------------------------------------
+# Entry conditions (optional). ALL listed conditions must be true, otherwise the entry is skipped.
+# Left out here so the test is not blocked by the market. Use "name" freely, it only appears in the log.
+# ---------------------------------------------------------------------------------------------
+# entry_conditions:
+#   # SMA: current price compared with the simple moving average of the last `period` days
+#   # (period - 1 daily closes plus the current price). operator: > >= < <= ==
+#   - name: above_5day_sma
+#     type: SMA
+#     period: 5
+#     operator: ">="
+#   # underlying_intraday_move: (price - today's open) / open compared with `threshold`, as a
+#   # fraction (0.003 = 0.3 %). ">= 0.003" = up at least 0.3 %, "<= -0.003" = down at least 0.3 %.
+#   - name: up_at_least_0.3_percent
+#     type: underlying_intraday_move
+#     operator: ">="
+#     threshold: 0.003
+#   # VIX: VIX level compared with `threshold` (points).
+#   - name: vix_below_25
+#     type: VIX
+#     operator: "<"
+#     threshold: 25
+
+# ---------------------------------------------------------------------------------------------
+# Legs (at least 2, names unique)
+# ---------------------------------------------------------------------------------------------
+# name:   free label, used in logs and as parent reference.
+# right:  call | put
+# ratio:  contracts per spread. Negative = SELL, positive = BUY (-2 = sell 2, 1 = buy 1).
+# strike_selection (how the strike is found):
+#   delta             needs strike_selection_delta (0.0 to 1.0, absolute delta, e.g. 0.30)
+#   underlying_offset needs strike_offset (points added to the underlying price, 0 = at the money)
+#   leg_offset        needs strike_offset (points added to the strike of the leg named in
+#                     strike_selection_parent) and strike_selection_parent
+# Fields that do not belong to the chosen strike_selection are rejected.
+legs:
+  - name: short_put
+    right: put
+    ratio: -1
+    strike_selection: delta
+    strike_selection_delta: 0.30
+
+  - name: long_put
+    right: put
+    ratio: 1
+    strike_selection: leg_offset
+    strike_selection_parent: short_put
+    strike_offset: -3           # 3 points below the short put (cheaper put = protection)
+
+  # alternative: a strike relative to the underlying price
+  # - name: atm_call
+  #   right: call
+  #   ratio: 1
+  #   strike_selection: underlying_offset
+  #   strike_offset: 0
+
+# ---------------------------------------------------------------------------------------------
+# Size and entry price
+# ---------------------------------------------------------------------------------------------
+# Number of spreads (1 to 100). Default 1.
+num_contracts: 1
+# Seconds (1 to 300) during which the mid price of the combo is sampled before the first limit
+# price is set. Longer = steadier price. Default 10.
+mid_price_monitoring_period: 10
+# Bounds for the combo limit price. SIGNED: a credit is negative, a debit positive.
+# The sampled mid price (and every later chase price) is clamped into [min_premium, max_premium],
+# so the order never asks for less credit than max_premium or for more than min_premium.
+# min_premium <= max_premium. Either can be left out (null).
+# Here: a credit of at least 0.40 (max_premium -0.40) and at most 2.00 (min_premium -2.00).
+min_premium: -2.00
+max_premium: -0.10
+# Order not filled: step the limit price by the combo tick (0.05) towards the market, at most
+# this many times (0 to 20, default 4), waiting price_adjustment_wait_seconds (1 to 300,
+# default 30) before each step. Then the order is cancelled. The close order of an exit condition
+# uses the same two values.
+max_price_adjustments: 4
+price_adjustment_wait_seconds: 30
+
+# ---------------------------------------------------------------------------------------------
+# Protective orders placed after the fill (GTC, stay at IB even when the farm is stopped).
+# A factor is applied to the signed fill price; null = that order is not placed.
+# Credit example, filled at -1.00: take profit 0.5 -> SELL limit at -0.50 (buy back for 0.50),
+# stop loss 3.0 -> SELL stop at -3.00 (buy back for 3.00).
+# ---------------------------------------------------------------------------------------------
+stoploss_factor: 3.0
+takeprofit_factor: 0.5
+
+# ---------------------------------------------------------------------------------------------
+# Exit conditions (optional). Early close of an open position of this bot.
+# Every 60 seconds each OPEN position is checked. If ALL conditions are true the bot places a
+# SELL limit order for the combo at the current mid price and steps it down by the tick every
+# price_adjustment_wait_seconds, at most max_price_adjustments times. Take profit and stop loss
+# stay in place until the close fills (then they are cancelled). A close that does not fill is
+# cancelled and tried again at the next check. Not evaluated while the position's entry is still
+# being filled, or when a leg has no greeks yet (logged as a warning).
+#
+# type: position_delta  = sum over the legs of (delta x signed ratio), per spread, without the
+#                         contract multiplier (a long put counts negative, a short put positive).
+#                         Short 0.30 put + long 0.15 put = +0.15 at entry; it grows as the market falls.
+# operator: > >= < <=    threshold: delta value (float).
+# ---------------------------------------------------------------------------------------------
+exit_conditions:
+  - name: delta_grew
+    type: position_delta
+    operator: ">="
+    threshold: 0.1
+  # To test the close quickly (closes at the first check after the fill), use instead:
+  #   operator: ">="
+  #   threshold: 0.0          # a put credit spread has a positive delta, so this is always true

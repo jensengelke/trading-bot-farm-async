@@ -22,6 +22,9 @@ Items to verify, simulate, or rehearse in development and testing environments:
 
 - [ ] **OptionOmega & exit conditions validation**
   - Validate strike selection, combo building, entry chase, and deadline exit workflows once implemented.
+  - Paper instance and commented sample configs are ready: [`docs/linux-containers.md`](linux-containers.md), "Demo instance (paper trading)" (`config/demo/strategy_demo.yaml` for the `strategy` `exit_conditions`, `config/demo/optionomega_demo.yaml` for profit target, stop loss and deadline close).
+  - **Done 2026-12-22 (`strategy` exit condition on paper):** entry fill, take profit and stop loss, `position_delta` close, TP/SL cancelled after the close fill. **Farm restart with an open position works:** the position opened at 18:51 survived two farm restarts (19:07 and 19:10) and was closed by the exit condition in the third run; a second cycle (fill at 19:16, close 4 s later) worked too. Still to see: a close that needs price adjustments or is cancelled, the take profit or stop loss filling by themselves, and a threshold that triggers on a falling market instead of a lowered one.
+  - **Open:** run `optionomega_demo` (entry window 10:00 to 11:00 ET, first with `test_mode: true`), then check in TWS: BAG order accepted, take profit and stop loss as one OCA group, deadline close (set the minutes high to force it). Stop the live Gateway of the shared user first (IB error 10197), and restart the farm before the run (see the `PROTECTION REJECTED` item below).
 
 ---
 
@@ -32,6 +35,14 @@ Code and configuration changes for the framework and bots:
 - [ ] **Validate the OptionOmega bot on paper, then enable it**
   - Release gate of [`optionomega_bot_plan.md`](optionomega_bot_plan.md): IB accepts the BAG limit order with `SMART`, the GTC take profit / stop loss as one OCA group on the combo, the soft-exit close and the stop `trigger_method`. Check the tick (coarsest leg `minTick`) and the `liquidHours` parsing against a real contract, and how long the delta bisection takes. Then add a config to `config/bot`.
   - Not built: `exit.managed_exits` (no rule format defined; a non-empty list fails startup), condition `unit: points` and `timeframe: minute` (fail startup).
+
+- [ ] **False `PROTECTION REJECTED` after a closing fill (found 2026-12-22 on paper)**
+  - `framework/order_service.py` `_on_error` calls the protection-rejected listeners for every IB error on a take profit or stop loss order. After a close fill the framework cancels both orders and IB answers with error 202 "Order Canceled", so a normal close is reported as `CRITICAL PROTECTION REJECTED ... Halting further entries for safety!`.
+  - The listeners are global: `bots/optionomega/bot.py` `_on_protection_rejected` also reacted to the orders of `strategy_demo` and set `_protection_failed`, which stops its entries and its protection placement until the farm restarts. Fix: ignore 202 and other informational codes for orders the framework cancelled itself (or whose position is `CLOSED`), and let each bot react only to positions of its own `bot_id`. Add a test for both.
+
+- [ ] **Market data problems must be visible in the bot log**
+  - On the paper Gateway the `strategy` bot only logged `Could not get valid current price from ticker: last=None, close=None` (IB error 10197 "No market data during competing live session", reproduced with a separate client; the error was in no log of the run). Log the IB error of a market data request (10197, 354, 10089, 10090, 10186) with its meaning in the bot log, and document the codes for the bots.
+  - Optional: a `market_data_type` option for `strategy` and `optionomega` (like `dax_income`: 1 live, 3 delayed) so the paper account can run with sharing switched off, i.e. without stopping the live Gateway. Decide first whether delayed prices are acceptable for the paper tests (the fill logic of the bots uses the mid price).
 
 - [ ] **Support mock service for strategy testing**
   - Add offline/replay data mode for testing strategy logic without a live Gateway.

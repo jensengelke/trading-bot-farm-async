@@ -2,7 +2,7 @@
 
 Live runtime modelled on OptionOmega backtest settings: multi-leg strategies (calendars, diagonals, condors, butterflies, verticals, ratio spreads) with strict configuration, floating entry windows, broker GTC exits and a deadline close.
 
-**Status: written and unit-tested, never run against a Gateway.** The plan's release gate (paper validation that IB accepts the BAG order and the GTC OCA exits) is open. Do not enable this bot in `config/bot` before that.
+**Status: written and unit-tested, never run against a Gateway.** The plan's release gate (paper validation that IB accepts the BAG order and the GTC OCA exits) is open. Do not enable this bot in `config/bot` before that. The paper instance `demo` has a fully commented sample, `config/demo/optionomega_demo.yaml` (setup: [`docs/linux-containers.md`](../../docs/linux-containers.md), "Demo instance (paper trading)").
 
 - Code: `bots/optionomega/bot.py` (trading loop), `selection.py` (pure helpers), `config.py` (`OptionOmegaBotConfig`, strict nested models, `extra: forbid`), `pricing.py`, `settings_report.py`.
 - Docs: [`docs/optionomega.md`](../../docs/optionomega.md) (parameters), [`docs/optionomega_bot_plan.md`](../../docs/optionomega_bot_plan.md) (design, phases, open points), `docs/fixtures/optionomega_calendar_example.yaml`.

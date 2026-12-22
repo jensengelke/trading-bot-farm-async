@@ -1,0 +1,11 @@
+# Instance "demo": paper trading (IB paper account), used to test bots without risking money.
+# The farm connects to the paper Gateway container ib-gateway-demo (deploy/quadlet/ib-gateway-demo.container).
+# Account id and Telegram credentials are NOT here: copy .secret-config.yaml.example to
+# .secret-config.yaml (gitignored) and fill it in.
+connection:
+  host: "127.0.0.1"
+  port: 4003          # host port published by ib-gateway-demo (bot = 4001, main = 4002)
+  client_id: 1
+
+database:
+  path: "data/demo_positions.db"

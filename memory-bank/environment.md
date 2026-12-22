@@ -2,14 +2,15 @@
 
 ## Instances
 
-An instance is a directory under `config/`. Only two exist. The former `demo` and `test-live` instances were removed (2026-12-19).
+An instance is a directory under `config/`. Three exist. The former `demo` and `test-live` instances were removed (2026-12-19); `demo` came back on 2026-12-22 as the paper-trading instance (different purpose, new Gateway unit).
 
 | Instance | Purpose | IB Gateway port | client_id | IB user | Database | Bots (YAML files) |
 |---|---|---|---|---|---|---|
+| `demo` | Paper trading (IB paper account) to test bots; fully commented samples | 4003 (host; paper Gateway API 4002 inside the container) | 1 | paper user, configured in `~/.config/ib-gateway/demo.env` | `data/demo_positions.db` | `strategy_demo`, `optionomega_demo` |
 | `bot` | Trading | 4001 | 1 | configured in Gateway Podman unit/env | `data/bot_positions.db` | `strategy_fkk`, `strategy_jadelizzard`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
 | `main` | Observation (`dax_spread_monitor`) and `dax_income`; separate IB user | 4002 | 1 | configured in Gateway Podman unit/env | `data/main_positions.db` | `dax_spread_monitor`, `dax_income`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
 
-Both connect to `127.0.0.1` today. Files ending in `.bak` are disabled bots (not `*.yaml`, so not discovered).
+All connect to `127.0.0.1` today. Files ending in `.bak` are disabled bots (not `*.yaml`, so not discovered). `demo` has no weekly stop/start timers and is not in the default list of `deploy/start-gateways.sh`; setup is in [`docs/linux-containers.md`](../docs/linux-containers.md), "Demo instance (paper trading)". Its `.secret-config.yaml` is created from `config/demo/.secret-config.yaml.example` (the Telegram block is optional there).
 
 Each instance directory holds:
 

@@ -26,10 +26,10 @@ Status: **Gateway containers verified with live login and daily auto-restart; we
 
 ## Files
 
-- [`deploy/quadlet/ib-gateway-bot.container`](../deploy/quadlet/ib-gateway-bot.container) and [`ib-gateway-main.container`](../deploy/quadlet/ib-gateway-main.container) (separate IB user, `READ_ONLY_API=no` in both since 2026-12-22): one Quadlet unit per instance.
+- [`deploy/quadlet/ib-gateway-bot.container`](../deploy/quadlet/ib-gateway-bot.container) and [`ib-gateway-main.container`](../deploy/quadlet/ib-gateway-main.container) (separate IB user, `READ_ONLY_API=no` in both since 2026-12-22): one Quadlet unit per instance. [`ib-gateway-demo.container`](../deploy/quadlet/ib-gateway-demo.container) is the paper-trading unit of instance `demo` (see "Demo instance (paper trading)" below; template for its env file: `demo.env.example`). It is not part of the weekly timers or of the default of `start-gateways.sh`.
 - [`deploy/quadlet/bot.env.example`](../deploy/quadlet/bot.env.example): template for the per-instance env file (user id only).
 - [`deploy/start-gateways.sh`](../deploy/start-gateways.sh): starts the Gateways **one at a time**, waits until each is logged in before starting the next (one phone receives all 2FA prompts, the last prompt wins).
-- [`deploy/force-gateway-restart.sh`](../deploy/force-gateway-restart.sh) `<bot|main>`: restarts one Gateway container by hand (for example a half-dead one after the host slept) and waits until it is logged in, i.e. until you approved the 2FA prompt (`LOGIN_TIMEOUT`, default 600 s). Exit 0 logged in, 1 restart failed or no login in time, 2 bad argument. A running farm reconnects by itself.
+- [`deploy/force-gateway-restart.sh`](../deploy/force-gateway-restart.sh) `<bot|main|demo>`: restarts one Gateway container by hand (for example a half-dead one after the host slept) and waits until it is logged in, i.e. until you approved the 2FA prompt (`LOGIN_TIMEOUT`, default 600 s). Exit 0 logged in, 1 restart failed or no login in time, 2 bad argument. A running farm reconnects by itself.
 - [`deploy/check-gateways.py`](../deploy/check-gateways.py): connects from the host with `ib_async` (read-only, client id 99) and reports per instance.
 - [`deploy/probe-gateway.py`](../deploy/probe-gateway.py): the **health probe** (see "Gateway probe" below). Exit 0 healthy, 1 failed.
 - [`deploy/systemd/ib-gateway-probe@.service`](../deploy/systemd/ib-gateway-probe@.service) and [`.timer`](../deploy/systemd/ib-gateway-probe@.timer): run the probe every 5 minutes, one instance per Gateway port (`ib-gateway-probe@4001`).
@@ -66,7 +66,7 @@ The tag is pinned on purpose (see "Risk to track" above). About 1.1 GB.
 ```bash
 mkdir -p ~/ib-gateway/bot/settings ~/ib-gateway/main/settings \
          ~/.config/ib-gateway ~/.config/containers/systemd
-cp deploy/quadlet/*.container ~/.config/containers/systemd/
+cp deploy/quadlet/ib-gateway-bot.container deploy/quadlet/ib-gateway-main.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user list-unit-files 'ib-gateway-*'      # both must be listed as "generated"
 ```
@@ -186,6 +186,99 @@ rm -rf ~/ib-gateway/bot ~/ib-gateway/main                 # forget the session: 
 Autostart at boot is deliberately off (no `[Install]` section in the units). To enable it later, add `[Install]` with `WantedBy=default.target` to the installed units and `daemon-reload`; mind that both Gateways would then start at the same time and send two 2FA prompts at once.
 
 Validate edited units without starting anything: `QUADLET_UNIT_DIRS=<dir> /usr/lib/systemd/user-generators/podman-user-generator -dryrun`. Quoting matters: `Environment="AUTO_RESTART_TIME=07:01 AM"` needs the quotes, otherwise systemd splits at the space.
+
+## Demo instance (paper trading)
+
+Instance `demo` runs against an **IB paper trading account** and has its own Gateway container, so strategies can be tested without risking money. It is separate from `bot` and `main` in everything: Quadlet unit [`ib-gateway-demo.container`](../deploy/quadlet/ib-gateway-demo.container), env file, Podman secret, settings directory, config directory [`config/demo`](../config/demo), database `data/demo_positions.db`.
+
+| | `bot` | `main` | `demo` |
+|---|---|---|---|
+| Account | live | live | **paper** (`DU...`) |
+| `TRADING_MODE` | live | live | `paper` |
+| Gateway API port **inside** the container | 4001 | 4001 | **4002** |
+| socat relay (container) → host port | 4003 → `127.0.0.1:4001` | 4003 → `127.0.0.1:4002` | **4004** → `127.0.0.1:4003` |
+| Unit / container | `ib-gateway-bot` | `ib-gateway-main` | `ib-gateway-demo` |
+| Env file / secret | `bot.env` / `ib-bot-password` | `main.env` / `ib-main-password` | `demo.env` / `ib-demo-password` |
+| Weekly stop/start timers | yes | yes | **no** (start and stop by hand) |
+
+The scripts [`start-gateways.sh`](../deploy/start-gateways.sh) and [`force-gateway-restart.sh`](../deploy/force-gateway-restart.sh) know `demo` and probe the paper port inside the container. `demo` is **not** in the default list of `start-gateways.sh` and not in the weekly stop unit, so the live routine does not touch it.
+
+Sample bot configs in `config/demo` (all options explained in comments): [`strategy_demo.yaml`](../config/demo/strategy_demo.yaml) (with `exit_conditions`) and [`optionomega_demo.yaml`](../config/demo/optionomega_demo.yaml) (with `profit_target`, `stop_loss` and the deadline close). Every `*.yaml` in the directory except `config.yaml` is started as a bot, so delete or rename (`.bak`) the ones you do not want.
+
+### Step D0: what you need from IB (once)
+
+1. **A paper trading account.** IB Account Management > Settings > Account Settings > Paper Trading Account. There you also see the **paper user name** and set its **password**. Use this paper user name for the Gateway: it differs from the live user name, so it does not collide with the sessions of `bot` and `main`, and it normally does not ask for 2FA (if it does, the phone prompt works like for the other instances).
+2. **Market data.** The paper account gets real-time data only if you switch on "Share real-time market data subscription with paper trading account" (same settings page) and the live account has the subscriptions. **The shared subscription cannot be used by two sessions at once:** while the live user whose data is shared is logged in anywhere (here: the `bot` or `main` Gateway), every request on the paper Gateway fails with IB error 10197 "No market data during competing live session" and no tick arrives (seen 2026-12-22: the `strategy` bot only logged `Could not get valid current price from ticker: last=None, close=None`, the error itself was not in its log). Fix: stop the Gateway of the shared live user while you test (`systemctl --user stop ib-gateway-bot`, or `main`), or set the sharing to "No" (the paper account then gets delayed data and the bots would have to request it, see `docs/todo.md`). Without data the `strategy` exit condition cannot evaluate: it needs option Greeks (`modelGreeks`) and skips the position (warning in the log) when they are missing.
+3. **API orders on index options** may need the one-time "verify in Client Portal" confirmation (error 201, see [`memory-bank/bots/strategy.md`](../memory-bank/bots/strategy.md)) for the paper account too.
+
+### Step D1: user name and password (type them yourself, not in a chat)
+
+```bash
+mkdir -p ~/ib-gateway/demo/settings ~/.config/ib-gateway ~/.config/containers/systemd
+cp deploy/quadlet/demo.env.example ~/.config/ib-gateway/demo.env
+chmod 600 ~/.config/ib-gateway/demo.env
+${EDITOR:-nano} ~/.config/ib-gateway/demo.env        # TWS_USERID=<IB paper user name>
+read -rs -p "IB password for demo (paper): " P; echo; printf %s "$P" | podman secret create ib-demo-password - ; unset P
+podman secret ls                                     # names only
+```
+
+### Step D2: install the unit
+
+```bash
+cp deploy/quadlet/ib-gateway-demo.container ~/.config/containers/systemd/
+systemctl --user daemon-reload
+systemctl --user list-unit-files 'ib-gateway-demo*'   # must be listed as "generated"
+```
+
+Like the others the unit has no `[Install]` section: nothing starts at boot. The image is the same pinned one as for `bot` and `main` (already pulled in Step 1). Optional VNC: create the secret `ib-demo-vnc` and remove the `#` of the three VNC lines in the installed copy (host port 5902), as in Step 5.
+
+### Step D3: start the paper Gateway
+
+```bash
+deploy/start-gateways.sh demo
+.venv/bin/python deploy/check-gateways.py demo=4003
+```
+
+`check-gateways.py` prints the account the Gateway reports: it must start with `DU`. If it starts with `U` you logged in to a live account, stop the unit (`systemctl --user stop ib-gateway-demo`) and fix `demo.env`. Do not share the output publicly (it contains the account id). Logs: `journalctl --user -u ib-gateway-demo -f`.
+
+### Step D4: farm secrets
+
+```bash
+cp config/demo/.secret-config.yaml.example config/demo/.secret-config.yaml
+chmod 600 config/demo/.secret-config.yaml
+${EDITOR:-nano} config/demo/.secret-config.yaml      # selected_account: the DU... id from Step D3
+```
+
+`.secret-config.yaml` is gitignored. The `strategy` and `optionomega` bots send no Telegram messages, so the Telegram block can stay out.
+
+### Step D5: first run without orders
+
+Set `test_mode: true` in both bot files and run the farm in a terminal from the repository root (Ctrl+C stops it):
+
+```bash
+.venv/bin/python trading_bot_farm.py --config config/demo
+```
+
+Put an `entry_times` entry (`strategy_demo.yaml`) or the `floating_entry` window (`optionomega_demo.yaml`) in the next few minutes, during US market hours (the schedule is New York time; the bot sleeps until then). Logs: `logs/demo/strategy_demo.log`, `logs/demo/optionomega_demo.log` (`-trace.log` has DEBUG). Expected: the underlying price, the chosen expiration and strikes, the sampled mid price and the log line `TEST MODE` / the OptionOmega test-mode result, and no order. A configuration error shows as a validation error at startup (the schema rejects unknown keys).
+
+As a service instead (same unit template as in "Setting Up the Farm Systemd Service"): `systemctl --user start trading-bot-farm@demo` (do not `enable` it).
+
+### Step D6: test the exit conditions
+
+Set `test_mode: false`, restart the farm. A `test_mode` run of `optionomega` already used up that day's entry latch: it enters again the next trading day, or delete the day's row in the `entry_latches` table of `data/demo_positions.db` (farm stopped). Check the paper account in TWS or Client Portal (or `.venv/bin/python show_db.py data/demo_positions.db --summary`).
+
+- **`strategy` exit condition (`position_delta`).** After the fill the bot places the GTC take profit and stop loss. Every 60 s it computes the position delta from the leg Greeks. To force the close, set the threshold of `exit_conditions` to `operator: ">="`, `threshold: 0.0` (a put credit spread has a positive delta): at the next check the log shows `Exit conditions met for position ...: closing it`, a SELL limit order on the combo at the mid price, price steps, then `Position ... closed at ...`. The take profit and stop loss are cancelled when the close fills. Read the delta of each check in `logs/demo/strategy_demo.log` (`Condition 'delta_grew': Current delta=..., Threshold=...`) to tune the threshold: the sample spread (728/725 put, 0 DTE) showed 0.14 to 0.23 during the first hour after the fill, so a threshold of 0.25 stays quiet on a calm day. Checks come about every 64 s (60 s interval plus the time to read the Greeks). After the close fills, IB logs error 202 "Order Canceled" for the cancelled take profit and stop loss; that is expected, but the `optionomega` bot currently reports it as `PROTECTION REJECTED` (see `docs/todo.md`, restart the farm afterwards).
+- **`optionomega` exits.** After the fill the bot places the GTC take profit and stop loss as one OCA group (log `Placed GTC PT ... / SL ... (OCA ...)`; check in TWS that both orders exist and that cancelling/filling one cancels the other). To force the deadline close, raise `close_full_position_before_first_leg_expires_minutes` above the minutes left until the session close (for example `600`): at the next cycle (60 s) the take profit and stop loss are cancelled and the soft-exit limit order starts at the mid price. Not yet verified on any Gateway: this is the release gate in [`docs/todo.md`](todo.md) item 2; note what IB accepts or rejects (BAG order with `SMART`, OCA group on the combo, stop `trigger_method`, XSP option chain / trading class) in [`memory-bank/bots/optionomega.md`](../memory-bank/bots/optionomega.md).
+- If the farm is stopped with an open position its GTC orders stay at IB. Clean up in the paper account by hand if needed (cancel orders, close the position) and check `show_db.py` for positions still `OPEN` so they do not block `max_open_positions`.
+
+### Step D7: stop the demo
+
+```bash
+systemctl --user stop trading-bot-farm@demo ib-gateway-demo      # or Ctrl+C the farm, then stop the Gateway
+```
+
+A stopped Gateway needs a fresh login on the next start (autorestart file removed), as for the other instances. Remove everything: `podman secret rm ib-demo-password`, `rm -rf ~/ib-gateway/demo ~/.config/ib-gateway/demo.env ~/.config/containers/systemd/ib-gateway-demo.container`, `systemctl --user daemon-reload`.
+
 
 ## Configuration reference: three layers
 
