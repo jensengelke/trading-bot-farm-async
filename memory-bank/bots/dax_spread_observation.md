@@ -1,6 +1,6 @@
 # Bot: `dax_spread_observation`
 
-Read-only risk monitor for manually opened DAX credit spreads (bear call, bull put), with Telegram alerts. Runs in `live-read` as `dax_spread_monitor`. Places no orders.
+Read-only risk monitor for manually opened DAX credit spreads (bear call, bull put), with Telegram alerts. Runs in `main` as `dax_spread_monitor`. Places no orders.
 
 - Code: `bots/dax_spread_observation/bot.py`, `config.py` (`DaxSpreadObservationConfig`), `formatters.py`. Uses `framework/option_spreads.py` (`identify_spread_positions`, `audit_take_profit_orders`, `is_dax_trade`), `account_service.py`, `telegram_client.py`.
 - Docs: [`docs/dax_spread_observation.md`](../../docs/dax_spread_observation.md) (parameters, alert samples, pairing rules).

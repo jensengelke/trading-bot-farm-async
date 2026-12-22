@@ -28,7 +28,7 @@ The bot continuously identifies option spreads, checks short leg Greek delta dri
 
 ## 2. Configuration Parameters
 
-The configuration file is stored in an environment directory (e.g., `config/live-read/dax_spread_monitor.yaml`, `config/live/dax_spread_monitor.yaml`). The schema is strictly validated by Pydantic (`extra: "forbid"`).
+The configuration file is stored in an environment directory (e.g., `config/main/dax_spread_monitor.yaml`, `config/bot/dax_spread_monitor.yaml`). The schema is strictly validated by Pydantic (`extra: "forbid"`).
 
 ### Root Configuration Parameters
 
@@ -53,7 +53,7 @@ The configuration file is stored in an environment directory (e.g., `config/live
 
 ## 3. Configuration Example
 
-### DAX Spreads Monitor (`config/live-read/dax_spread_monitor.yaml`)
+### DAX Spreads Monitor (`config/main/dax_spread_monitor.yaml`)
 
 ```yaml
 # DAX Spread Observation Bot Configuration

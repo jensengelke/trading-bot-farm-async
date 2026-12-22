@@ -2,9 +2,9 @@
 # Weekly Gateway start (Sunday noon, Europe/Berlin): announce the 2FA prompts on Telegram, then
 # start the Gateway containers one at a time and wait for each login (deploy/start-gateways.sh).
 # The farm is not touched: it reconnects by itself once a Gateway accepts connections.
-# Usage: deploy/weekly-gateway-start.sh [instance ...]   (default: live-read live)
+# Usage: deploy/weekly-gateway-start.sh [instance ...]   (default: main bot)
 # Env:   LOGIN_TIMEOUT seconds to wait per instance (default 600, see start-gateways.sh)
-#        NOTIFY_CONFIG instance directory whose Telegram credentials are used (default config/live)
+#        NOTIFY_CONFIG instance directory whose Telegram credentials are used (default config/bot)
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,10 +14,10 @@ py="$root/.venv/bin/python"
 export LOGIN_TIMEOUT="${LOGIN_TIMEOUT:-600}"
 
 instances=("$@")
-[ ${#instances[@]} -eq 0 ] && instances=(live-read live)
+[ ${#instances[@]} -eq 0 ] && instances=(main bot)
 
 notify() {
-	"$py" "$here/notify-telegram.py" --config "${NOTIFY_CONFIG:-config/live}" "$1" ||
+	"$py" "$here/notify-telegram.py" --config "${NOTIFY_CONFIG:-config/bot}" "$1" ||
 		echo "!! Telegram message not sent" >&2
 }
 

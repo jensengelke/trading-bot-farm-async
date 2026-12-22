@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that the Gateway containers accept API connections from the host.
 
-Usage: .venv/bin/python deploy/check-gateways.py [live=4001] [live-read=4002] ...
+Usage: .venv/bin/python deploy/check-gateways.py [bot=4001] [main=4002] ...
 Uses client id 99 so it does not clash with the farm (client id 1). Prints the account ids
 the Gateway reports (managed accounts), so do not paste the output into public places.
 """
@@ -9,7 +9,7 @@ import sys
 
 from ib_async import IB
 
-DEFAULTS = ["live=4001", "live-read=4002"]
+DEFAULTS = ["bot=4001", "main=4002"]
 
 
 def check(name: str, port: int) -> bool:

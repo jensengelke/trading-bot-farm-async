@@ -1,6 +1,6 @@
 # Bot: `gateway_monitor`
 
-Observer: watches the IB Gateway the farm is connected to and reports on Telegram. Places no orders. Runs in `live` and `live-read` (`config/<instance>/gateway_monitor.yaml`).
+Observer: watches the IB Gateway the farm is connected to and reports on Telegram. Places no orders. Runs in `bot` and `main` (`config/<instance>/gateway_monitor.yaml`).
 
 - Code: `bots/gateway_monitor/bot.py`, `config.py` (`GatewayMonitorConfig`), `formatters.py`. Connection messages use `framework.formatters.format_connection_state_change`; credentials via `framework.telegram_client.get_telegram_client`.
 - Docs: [`docs/gateway_monitor.md`](../../docs/gateway_monitor.md); the Gateway side is in [`docs/linux-containers.md`](../../docs/linux-containers.md) ("Gateway probe", "Gateway monitor").
@@ -23,4 +23,4 @@ Observer: watches the IB Gateway the farm is connected to and reports on Telegra
 - It does not replace the `telegram` bot's order, fill and daily-summary messages; that bot is no longer configured in any instance (see [telegram.md](telegram.md)).
 - `restart_command` runs as the farm's user: `systemctl --user ...` works when the Quadlet units belong to that user. Empty `restart_command` = alert only.
 - A farm that is hung is not watched (the bot runs inside it).
-- Verified 2026-12-20 on `live-read` with `podman pause` (details in [`docs/gateway_monitor.md`](../../docs/gateway_monitor.md), section 4): warning after about 70 s, restart after 331 s, 2FA approved, farm reconnected, all messages arrived. A restart takes up to one probe (about 50 s) longer than `grace_seconds`. Short laptop sleeps do not force the state; `podman pause` does. Repeated 2026-12-21 on `live-read` with the same result (warning after about 80 s, restart after 331 s, reconnect after 2FA). The standalone probe failed with exit 1 at its `connect` step on the paused container, because a frozen process does not answer the API handshake.
+- Verified 2026-12-20 on `main` with `podman pause` (details in [`docs/gateway_monitor.md`](../../docs/gateway_monitor.md), section 4): warning after about 70 s, restart after 331 s, 2FA approved, farm reconnected, all messages arrived. A restart takes up to one probe (about 50 s) longer than `grace_seconds`. Short laptop sleeps do not force the state; `podman pause` does. Repeated 2026-12-21 on `main` with the same result (warning after about 80 s, restart after 331 s, reconnect after 2FA). The standalone probe failed with exit 1 at its `connect` step on the paused container, because a frozen process does not answer the API handshake.

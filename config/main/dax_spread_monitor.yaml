@@ -1,4 +1,4 @@
-# DAX Spread Observation Bot Configuration for live-read
+# DAX Spread Observation Bot Configuration for main
 type: "dax_spread_observation"
 name: "DAX Manual Spreads Monitor"
 connection: "default"     # References telegram.connections.default in .secret-config.yaml

@@ -24,7 +24,7 @@ def parse_arguments(args=None):
         "-c", "--config",
         type=str,
         required=True,
-        help="Path to configuration directory (e.g., config/live)"
+        help="Path to configuration directory (e.g., config/bot)"
     )
     return parser.parse_args(args)
 
@@ -74,7 +74,7 @@ async def main(args=None):
         print(f"Error: Configuration directory does not exist: {config_dir}")
         sys.exit(1)
     
-    # Extract instance name from config directory (e.g., 'live' from 'config/live')
+    # Extract instance name from config directory (e.g., 'bot' from 'config/bot')
     instance_name = config_path.name
     
     # Initialize logging

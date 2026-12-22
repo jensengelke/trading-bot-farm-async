@@ -6,8 +6,8 @@ An instance is a directory under `config/`. Only two exist. The former `demo` an
 
 | Instance | Purpose | IB Gateway port | client_id | IB user | Database | Bots (YAML files) |
 |---|---|---|---|---|---|---|
-| `live` | Trading | 4001 | 1 | configured in Gateway Podman unit/env | `data/live_positions.db` | `strategy_fkk`, `strategy_jadelizzard`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
-| `live-read` | Read-only observation, separate IB user | 4002 | 1 | configured in Gateway Podman unit/env | `data/live_read_positions.db` | `dax_spread_monitor`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
+| `bot` | Trading | 4001 | 1 | configured in Gateway Podman unit/env | `data/bot_positions.db` | `strategy_fkk`, `strategy_jadelizzard`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
+| `main` | Observation (`dax_spread_monitor`), planned `dax_income`; separate IB user | 4002 | 1 | configured in Gateway Podman unit/env | `data/main_positions.db` | `dax_spread_monitor`, `gateway_monitor`, `verify_futures`, `verify_options`, `verify_stocks` |
 
 Both connect to `127.0.0.1` today. Files ending in `.bak` are disabled bots (not `*.yaml`, so not discovered).
 
@@ -49,12 +49,12 @@ The `twsapi/` (IB's API installer, ~112 MB) was deleted from the working tree an
 python -m venv venv && pip install -r requirements.txt pytest
 deploy/update-requirements.sh                              # upgrade all packages, pip check, run tests (--no-tests to skip)
 
-python trading_bot_farm.py --config config/live            # run an instance
+python trading_bot_farm.py --config config/bot            # run an instance
 python -m pytest tests -q                                  # 240 passed; unittest also works
-python show_db.py data/live_positions.db                   # inspect a database (full dump)
-python show_db.py data/live_positions.db --summary         # open positions, legs, net leg quantities
-python db_tool.py export data/live_positions.db out.json.gz
-python db_tool.py import data/live_positions.db out.json.gz --dry-run
+python show_db.py data/bot_positions.db                   # inspect a database (full dump)
+python show_db.py data/bot_positions.db --summary         # open positions, legs, net leg quantities
+python db_tool.py export data/bot_positions.db out.json.gz
+python db_tool.py import data/bot_positions.db out.json.gz --dry-run
 ```
 
 Working directory must be the repo root: logs go to `logs/<instance>/` and databases to `data/...`, both relative.
@@ -66,5 +66,5 @@ Working directory must be the repo root: logs go to `logs/<instance>/` and datab
 ## Secrets
 
 - `.secret-config.yaml` is gitignored. Never print its values in logs, docs, tests or chat.
-- **Open issue:** `config/live/ibc_config.ini` and `config/live-read/ibc_config.ini` were removed from the tree on 2026-12-21, but they had a non-empty `IbLoginId` and `IbPassword` and stay in git history (first committed in `4226a1f`). Treat the credentials as exposed and rotate them. Tracked in [`docs/todo.md`](../docs/todo.md).
+- **Open issue:** `config/bot/ibc_config.ini` and `config/main/ibc_config.ini` were removed from the tree on 2026-12-21, but they had a non-empty `IbLoginId` and `IbPassword` and stay in git history (first committed in `4226a1f`). Treat the credentials as exposed and rotate them. Tracked in [`docs/todo.md`](../docs/todo.md).
 - Gateway credentials live in Podman secrets on Linux (`docs/linux-containers.md`). The farm itself no longer handles or passes Gateway credentials.

@@ -12,11 +12,11 @@ import trading_bot_farm
 
 class TradingBotFarmTest(unittest.IsolatedAsyncioTestCase):
     def test_parse_arguments(self):
-        args = trading_bot_farm.parse_arguments(["-c", "config/live"])
-        self.assertEqual(args.config, "config/live")
+        args = trading_bot_farm.parse_arguments(["-c", "config/bot"])
+        self.assertEqual(args.config, "config/bot")
 
-        args = trading_bot_farm.parse_arguments(["--config", "config/live-read"])
-        self.assertEqual(args.config, "config/live-read")
+        args = trading_bot_farm.parse_arguments(["--config", "config/main"])
+        self.assertEqual(args.config, "config/main")
 
     def test_parse_arguments_missing_required(self):
         with self.assertRaises(SystemExit):
@@ -78,7 +78,7 @@ class TradingBotFarmTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_main_runs_and_stops_on_shutdown(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
-            config_dir = Path(tmp_dir) / "live"
+            config_dir = Path(tmp_dir) / "bot"
             config_dir.mkdir()
 
             mock_bot_manager = MagicMock()
@@ -118,7 +118,7 @@ class TradingBotFarmTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_main_sigterm_triggers_clean_shutdown(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
-            config_dir = Path(tmp_dir) / "live"
+            config_dir = Path(tmp_dir) / "bot"
             config_dir.mkdir()
 
             mock_bot_manager = MagicMock()

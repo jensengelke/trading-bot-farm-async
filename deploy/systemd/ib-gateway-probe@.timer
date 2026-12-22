@@ -1,6 +1,6 @@
 # Runs ib-gateway-probe@<port>.service periodically. The instance name is the Gateway port:
-#   ib-gateway-probe@4001.timer   live
-#   ib-gateway-probe@4002.timer   live-read
+#   ib-gateway-probe@4001.timer   bot
+#   ib-gateway-probe@4002.timer   main
 #
 # No [Install] section on purpose: nothing starts at boot or login. Start it by hand for a test
 #   systemctl --user start ib-gateway-probe@4001.timer

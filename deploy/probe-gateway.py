@@ -106,7 +106,7 @@ async def probe(host: str, port: int, client_id: int, timeout: float,
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Probe an IB Gateway (connect, account summary, SPX lookup).")
     p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=4001, help="4001 live, 4002 live-read (default 4001)")
+    p.add_argument("--port", type=int, default=4001, help="4001 bot, 4002 main (default 4001)")
     p.add_argument("--client-id", type=int, default=DEFAULT_CLIENT_ID)
     p.add_argument("--timeout", type=float, default=20.0, help="seconds per step (default 20)")
     p.add_argument("--attempts", type=int, default=3, help="tries before reporting failure (default 3)")

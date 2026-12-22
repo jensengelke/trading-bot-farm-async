@@ -1,6 +1,6 @@
 ﻿# Telegram Notification Bot (`telegram`)
 
-> **Not configured in any instance since 2026-12-20.** The `telegram_notifier.yaml` files were removed from `config/live` and `config/live-read`; the code is kept. Connection messages are now sent by the [`gateway_monitor`](gateway_monitor.md) bot. To use this bot again, create `config/<instance>/telegram_notifier.yaml` as shown in step 3 below, and set `notify_on_connection: false` in one of the two bots, or every connection message arrives twice.
+> **Not configured in any instance since 2026-12-20.** The `telegram_notifier.yaml` files were removed from `config/bot` and `config/main`; the code is kept. Connection messages are now sent by the [`gateway_monitor`](gateway_monitor.md) bot. To use this bot again, create `config/<instance>/telegram_notifier.yaml` as shown in step 3 below, and set `notify_on_connection: false` in one of the two bots, or every connection message arrives twice.
 
 ## 1. Overview
 
@@ -23,7 +23,7 @@ With the framework refactoring, generic messaging infrastructure (`TelegramClien
 
 ## 2. Configuration Parameters
 
-The bot configuration file is stored in an environment directory (e.g., `config/live-read/telegram_notifier.yaml`, `config/live/telegram_notifier.yaml`). The schema is strictly validated by Pydantic (`extra: "forbid"`).
+The bot configuration file is stored in an environment directory (e.g., `config/main/telegram_notifier.yaml`, `config/bot/telegram_notifier.yaml`). The schema is strictly validated by Pydantic (`extra: "forbid"`).
 
 ### Root Configuration Parameters
 
@@ -91,6 +91,29 @@ Settings for periodic custom rule evaluations (Phase 2):
 3. Obtain your target **chat ID**:
    - For direct messages: message `@userinfobot` or check `https://api.telegram.org/bot<TOKEN>/getUpdates`.
    - For groups/channels: add the bot as administrator, post a test message, and retrieve the negative channel ID (e.g. `-100...`) via `getUpdates`.
+
+### Step 1b: Second bot for confirmations (planned `dax_income` bot)
+
+A bot that reads button taps polls `getUpdates`, and Telegram allows **one** poller per token (a second one gets HTTP 409). So the confirmation bot needs its **own** bot and token; the notification bot above keeps its token.
+
+1. In Telegram open **@BotFather**, send `/newbot`, give it a display name and a username ending in `bot`. Copy the token it returns (do not paste it into chats, issues or logs).
+2. Send `/setjoingroups` to @BotFather, pick the new bot and choose **Disable**, so nobody can add it to a group.
+3. Open the new bot (link in BotFather's reply) and press **Start**. A bot cannot write to you before you did.
+4. Get your numeric id: send `/start` to **@userinfobot**, or open `https://api.telegram.org/bot<TOKEN>/getUpdates` once in a browser after step 3 and read `message.chat.id`. In a private chat this id is both your user id and the chat id. Do this before the farm polls, because a reader consumes the updates.
+5. Add a second connection to `config/<instance>/.secret-config.yaml` (gitignored):
+
+```yaml
+telegram:
+  connections:
+    default:            # notifications, existing
+      token: "..."
+      chat_id: "..."
+    confirm:            # confirmations, new bot
+      token: "..."
+      chat_id: "123456789"   # your private chat id, positive number
+```
+
+The bot accepts a tap only if `from.id` and `chat.id` both equal that `chat_id`.
 
 ### Step 2: Add Credentials to `.secret-config.yaml`
 ```yaml

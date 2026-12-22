@@ -7,5 +7,5 @@ Description=Stop the IB Gateway containers 30 min before IB's weekly session exp
 [Service]
 Type=oneshot
 # Each container gets StopTimeout=30 s; both are stopped in one command.
-ExecStart=/usr/bin/systemctl --user stop ib-gateway-live.service ib-gateway-live-read.service
+ExecStart=/usr/bin/systemctl --user stop ib-gateway-bot.service ib-gateway-main.service
 TimeoutStartSec=120

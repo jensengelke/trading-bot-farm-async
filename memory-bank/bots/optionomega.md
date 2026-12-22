@@ -25,4 +25,4 @@ Live runtime modelled on OptionOmega backtest settings: multi-leg strategies (ca
 
 ## Remaining work (Phase 1 of the plan)
 
-Strike selection (delta, offset, underlying offset, fixed), combo contract construction, entry conditions, `LimitChaser.chase_entry`, `BrokerExitOrders.place_protective_exits`, wiring `execute_managed_exit` for deadline and soft exits, paper validation of BAG/OCA acceptance (release gate in the plan). Phase 2: manual close via an `orderRef` convention. Do not enable this bot in `config/live` until done.
+Strike selection (delta, offset, underlying offset, fixed), combo contract construction, entry conditions, `LimitChaser.chase_entry`, `BrokerExitOrders.place_protective_exits`, wiring `execute_managed_exit` for deadline and soft exits, paper validation of BAG/OCA acceptance (release gate in the plan). Phase 2: manual close via an `orderRef` convention. Do not enable this bot in `config/bot` until done.

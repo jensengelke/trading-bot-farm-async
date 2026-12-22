@@ -34,7 +34,7 @@ The schema is versioned (`SCHEMA_VERSION` in `framework/db_schema.py`, stored in
 - Place orders only through `self.order_service`. Do not subscribe to `ib.errorEvent` in a bot; override `_on_ib_error`.
 - Paths in config and code: use forward slashes in YAML and `pathlib`/`os.path` in Python. Do not add backslash paths or `C:\` literals to code.
 - Target platform: Linux (farm native under systemd, IB Gateway + IBC in rootless Podman containers, see `docs/linux-containers.md`). Prefer **Podman** over Docker.
-- Instances are `live` and `live-read` only.
+- Instances are `bot` and `main` only.
 
 ## 4. Secrets
 

@@ -12,7 +12,7 @@ import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def escape_html(text: Any) -> str:
@@ -107,7 +107,9 @@ class TelegramClient:
         except Exception:
             return ssl.create_default_context()
         
-    def _post_sync(self, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _post_sync(
+        self, endpoint: str, payload: Dict[str, Any], timeout: Optional[float] = None
+    ) -> Dict[str, Any]:
         """Synchronous POST request to Telegram API."""
         url = f"{self.BASE_URL}/bot{self.token}/{endpoint}"
         data = json.dumps(payload).encode("utf-8")
@@ -118,7 +120,9 @@ class TelegramClient:
             method="POST"
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout, context=self._ssl_context) as resp:
+            with urllib.request.urlopen(
+                req, timeout=timeout if timeout is not None else self.timeout, context=self._ssl_context
+            ) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             err = e.read().decode("utf-8", errors="replace")
@@ -175,6 +179,114 @@ class TelegramClient:
             if not sent:
                 success = False
         return success
+
+    @staticmethod
+    def inline_keyboard(rows: List[List[Tuple[str, str]]]) -> Dict[str, Any]:
+        """Build a ``reply_markup`` from rows of ``(button text, callback_data)``.
+
+        Telegram limits ``callback_data`` to 64 bytes.
+        """
+        return {
+            "inline_keyboard": [
+                [{"text": text, "callback_data": data} for text, data in row] for row in rows
+            ]
+        }
+
+    async def send_message_with_id(
+        self,
+        text: str,
+        reply_markup: Optional[Dict[str, Any]] = None,
+        parse_mode: str = "HTML",
+        disable_web_page_preview: bool = True,
+    ) -> Optional[int]:
+        """Send one message (optionally with inline buttons) and return its ``message_id``.
+
+        The text must fit into a single message (``MAX_MESSAGE_LENGTH``); it is not split.
+        Returns ``None`` if sending failed.
+        """
+        if not text or len(text) > self.MAX_MESSAGE_LENGTH:
+            self.logger.error("Telegram message empty or longer than %d characters", self.MAX_MESSAGE_LENGTH)
+            return None
+        payload: Dict[str, Any] = {
+            "chat_id": self.chat_id,
+            "text": text,
+            "parse_mode": parse_mode,
+            "disable_web_page_preview": disable_web_page_preview,
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        try:
+            result = await asyncio.to_thread(self._post_sync, "sendMessage", payload)
+        except Exception as e:
+            self.logger.error(f"Failed sending Telegram message: {e}")
+            return None
+        if not result.get("ok"):
+            self.logger.warning(f"Telegram returned not ok: {result}")
+            return None
+        return result.get("result", {}).get("message_id")
+
+    async def edit_message_text(
+        self,
+        message_id: int,
+        text: str,
+        reply_markup: Optional[Dict[str, Any]] = None,
+        parse_mode: str = "HTML",
+        disable_web_page_preview: bool = True,
+    ) -> bool:
+        """Edit a message of the configured chat. Without ``reply_markup`` the buttons are removed."""
+        payload: Dict[str, Any] = {
+            "chat_id": self.chat_id,
+            "message_id": message_id,
+            "text": text,
+            "parse_mode": parse_mode,
+            "disable_web_page_preview": disable_web_page_preview,
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        try:
+            result = await asyncio.to_thread(self._post_sync, "editMessageText", payload)
+        except Exception as e:
+            self.logger.error(f"Failed editing Telegram message {message_id}: {e}")
+            return False
+        return bool(result.get("ok"))
+
+    async def answer_callback_query(
+        self, callback_query_id: str, text: Optional[str] = None, show_alert: bool = False
+    ) -> bool:
+        """Acknowledge a button press (stops the client's loading indicator)."""
+        payload: Dict[str, Any] = {"callback_query_id": callback_query_id, "show_alert": show_alert}
+        if text:
+            payload["text"] = text
+        try:
+            result = await asyncio.to_thread(self._post_sync, "answerCallbackQuery", payload)
+        except Exception as e:
+            self.logger.error(f"Failed answering Telegram callback query: {e}")
+            return False
+        return bool(result.get("ok"))
+
+    async def get_updates(
+        self,
+        offset: Optional[int] = None,
+        poll_timeout: int = 30,
+        allowed_updates: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Long-poll ``getUpdates``.
+
+        Pass ``offset = last update_id + 1`` to confirm earlier updates. Only one reader per
+        bot token may poll. Raises ``RuntimeError`` on network or API errors; the caller
+        decides how to back off.
+        """
+        payload: Dict[str, Any] = {"timeout": poll_timeout}
+        if offset is not None:
+            payload["offset"] = offset
+        if allowed_updates is not None:
+            payload["allowed_updates"] = allowed_updates
+        result = await asyncio.to_thread(
+            self._post_sync, "getUpdates", payload, poll_timeout + self.timeout
+        )
+        if not result.get("ok"):
+            raise RuntimeError(f"Telegram getUpdates not ok: {result}")
+        return result.get("result", [])
 
     @staticmethod
     def _chunk_message(text: str, max_length: int) -> List[str]:

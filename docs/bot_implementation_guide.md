@@ -181,7 +181,7 @@ class MyBotConfig(BaseModel):
 
 ### Configuration File Structure
 
-Each bot instance has a YAML configuration file (e.g., `config/live/my_bot_instance.yaml`):
+Each bot instance has a YAML configuration file (e.g., `config/bot/my_bot_instance.yaml`):
 
 ```yaml
 # Bot type (must match the bot directory name)
@@ -201,11 +201,11 @@ The trading bot framework provides comprehensive logging functionality for both 
 
 ### Log File Structure
 
-When you run the framework with a configuration (e.g., `python trading_bot_farm.py --config config/live`), logs are automatically organized in instance-specific directories:
+When you run the framework with a configuration (e.g., `python trading_bot_farm.py --config config/bot`), logs are automatically organized in instance-specific directories:
 
 ```
 logs/
-└── live/                          # Instance name from config directory
+└── bot/                          # Instance name from config directory
     ├── system.log                 # System INFO and above
     ├── system-error.log           # System WARNING and above
     ├── system-trace.log           # System all levels (including DEBUG)
@@ -220,7 +220,7 @@ logs/
 
 ### Log Rotation
 
-On each system start, existing log files are automatically moved into a timestamped backup directory (e.g., `logs/live/backup-2026-06-18-094513/`). This ensures you always have fresh logs for the current run while preserving historical logs.
+On each system start, existing log files are automatically moved into a timestamped backup directory (e.g., `logs/bot/backup-2026-06-18-094513/`). This ensures you always have fresh logs for the current run while preserving historical logs.
 
 ### Using Logging in Your Bot
 

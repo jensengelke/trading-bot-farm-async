@@ -15,7 +15,7 @@ The bot is designed to run on startup or on demand, execute its verification che
 
 ## 2. Configuration Parameters
 
-The configuration file for a Verify bot is located in an environment configuration directory (e.g., `config/live-read/verify_options.yaml`, `config/live/verify_stocks.yaml`). The schema is strictly validated at startup using Pydantic (`extra: "forbid"`).
+The configuration file for a Verify bot is located in an environment configuration directory (e.g., `config/main/verify_options.yaml`, `config/bot/verify_stocks.yaml`). The schema is strictly validated at startup using Pydantic (`extra: "forbid"`).
 
 ### Root Configuration Parameters
 

@@ -11,7 +11,7 @@ Watches the IB Gateway the farm is connected to, and tells you on Telegram when 
 
 Half-dead flow: first failed probe -> Telegram warning. A probe succeeds again within `grace_seconds`
 -> "recovered", nothing restarted. Still failing after `grace_seconds` -> Telegram message, then
-`restart_command` (for example `systemctl --user restart ib-gateway-live.service`). A restart is a
+`restart_command` (for example `systemctl --user restart ib-gateway-bot.service`). A restart is a
 cold start and costs one 2FA approval on the phone.
 
 If the connection is down, the reconnect loop of `IBConnectionManager` owns the problem (nightly

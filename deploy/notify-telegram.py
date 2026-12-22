@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Send one Telegram message with the farm's own credentials (for deploy scripts and timers).
 
-Usage: deploy/notify-telegram.py [--config config/live] [--connection default] "text"
+Usage: deploy/notify-telegram.py [--config config/bot] [--connection default] "text"
 
 Reads `<config>/config.yaml` and `<config>/.secret-config.yaml` exactly like the farm does and uses
 `telegram.connections.<connection>`. The text is sent as plain text (HTML characters are escaped).
@@ -23,8 +23,8 @@ from framework.telegram_client import escape_html, get_telegram_client  # noqa: 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("text", help="message text")
-    parser.add_argument("--config", default="config/live",
-                        help="instance directory with the secret config (default config/live; "
+    parser.add_argument("--config", default="config/bot",
+                        help="instance directory with the secret config (default config/bot; "
                              "relative paths are resolved against the repository root)")
     parser.add_argument("--connection", default="default",
                         help="telegram.connections.<name> (default: default)")

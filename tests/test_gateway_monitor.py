@@ -27,11 +27,11 @@ def tearDownModule():
 
 
 CREDS = {"telegram.connections.default": {"token": "123:ABC", "chat_id": "456"}}
-RESTART = "systemctl --user restart ib-gateway-live.service"
+RESTART = "systemctl --user restart ib-gateway-bot.service"
 
 
 def make_bot(**overrides):
-    cfg = {"type": "gateway_monitor", "name": "IB Gateway live", "grace_seconds": 300,
+    cfg = {"type": "gateway_monitor", "name": "IB Gateway bot", "grace_seconds": 300,
            "restart_command": RESTART}
     cfg.update(overrides)
     sys_config = MagicMock()
@@ -372,7 +372,7 @@ class RestartTest(unittest.IsolatedAsyncioTestCase):
 
         with patch("bots.gateway_monitor.bot.asyncio.create_subprocess_exec", fake_exec):
             await bot._restart()
-        self.assertEqual(seen["args"], ("systemctl", "--user", "restart", "ib-gateway-live.service"))
+        self.assertEqual(seen["args"], ("systemctl", "--user", "restart", "ib-gateway-bot.service"))
 
     async def test_nonzero_exit_raises_with_stderr(self):
         bot = make_bot()
@@ -408,8 +408,8 @@ class FormatterTest(unittest.TestCase):
         self.assertEqual(formatters.format_duration(45), "45 s")
 
     def test_format_waiting_for_gateway(self):
-        text = formatters.format_waiting_for_gateway("IB <live>", 120, "127.0.0.1", 4001, "refused")
-        self.assertIn("IB &lt;live&gt;", text)
+        text = formatters.format_waiting_for_gateway("IB <bot>", 120, "127.0.0.1", 4001, "refused")
+        self.assertIn("IB &lt;bot&gt;", text)
         self.assertIn("127.0.0.1:4001", text)
         self.assertIn("2 min", text)
         self.assertIn("2FA", text)

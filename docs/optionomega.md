@@ -27,7 +27,7 @@ The `optionomega` bot is a production options trading bot modeled after OptionOm
 
 ## 2. Configuration Parameters
 
-The configuration file is stored in an environment directory (e.g. `config/live/strategy_calendar.yaml`, `config/live/optionomega_calendar.yaml`). The schema is strictly validated by Pydantic (`extra: "forbid"`). Any unrecognized parameter will fail startup validation.
+The configuration file is stored in an environment directory (e.g. `config/bot/strategy_calendar.yaml`, `config/bot/optionomega_calendar.yaml`). The schema is strictly validated by Pydantic (`extra: "forbid"`). Any unrecognized parameter will fail startup validation.
 
 ### Root Configuration Parameters
 

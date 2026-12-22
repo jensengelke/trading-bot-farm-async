@@ -1,20 +1,20 @@
-# IB Gateway + IBC for instance "live-read": separate IB user, API read-only (rootless Podman, Quadlet).
+# IB Gateway + IBC for instance "main": separate IB user, API NOT read-only since 2026-12-22 (rootless Podman, Quadlet).
 # Install: see docs/linux-containers.md. Copy to ~/.config/containers/systemd/ and adapt.
-# Host side: the farm connects to 127.0.0.1:4002 (same value as config/live-read/config.yaml).
-# Secrets are NOT in this file: user id in ~/.config/ib-gateway/live-read.env (live.env.example),
-# password as Podman secret "ib-live-read-password".
-# Same as ib-gateway-live.container except name, host ports, settings directory, secrets and
+# Host side: the farm connects to 127.0.0.1:4002 (same value as config/main/config.yaml).
+# Secrets are NOT in this file: user id in ~/.config/ib-gateway/main.env (bot.env.example),
+# password as Podman secret "ib-main-password".
+# Same as ib-gateway-bot.container except name, host ports, settings directory, secrets and
 # READ_ONLY_API. Keep the two files in step. Own settings directory per instance is required:
 # IBC deletes autorestart files when it finds more than one in the same settings path, which
 # would force 2FA.
 
 [Unit]
-Description=IB Gateway (IBC) for farm instance live-read
+Description=IB Gateway (IBC) for farm instance main
 Wants=network-online.target
 After=network-online.target
 
 [Container]
-ContainerName=ib-gateway-live-read
+ContainerName=ib-gateway-main
 # Pin an exact tag (gnzsnz/ib-gateway moves from IBC to ibcontroller on master, not before 2027-01-10).
 Image=ghcr.io/gnzsnz/ib-gateway:10.50.1l
 AutoUpdate=disabled
@@ -31,13 +31,13 @@ PublishPort=127.0.0.1:4002:4003
 #PublishPort=127.0.0.1:5901:5900
 
 # Gateway settings (jts.ini, autorestart file, encrypted settings) and Gateway logs (launcher.log).
-Volume=%h/ib-gateway/live-read/settings:/home/ibgateway/tws_settings:Z
+Volume=%h/ib-gateway/main/settings:/home/ibgateway/tws_settings:Z
 
-EnvironmentFile=%h/.config/ib-gateway/live-read.env
-Secret=ib-live-read-password
-Environment=TWS_PASSWORD_FILE=/run/secrets/ib-live-read-password
-#Secret=ib-live-read-vnc
-#Environment=VNC_SERVER_PASSWORD_FILE=/run/secrets/ib-live-read-vnc
+EnvironmentFile=%h/.config/ib-gateway/main.env
+Secret=ib-main-password
+Environment=TWS_PASSWORD_FILE=/run/secrets/ib-main-password
+#Secret=ib-main-vnc
+#Environment=VNC_SERVER_PASSWORD_FILE=/run/secrets/ib-main-vnc
 
 Environment=TRADING_MODE=live
 Environment=TWS_SETTINGS_PATH=/home/ibgateway/tws_settings
@@ -47,7 +47,7 @@ Environment=TZ=America/New_York
 Environment="AUTO_RESTART_TIME=07:01 AM"
 # Needed with AUTO_RESTART_TIME: if 2FA is not approved in time, retry instead of exiting.
 Environment=TWOFA_TIMEOUT_ACTION=restart
-Environment=READ_ONLY_API=yes
+Environment=READ_ONLY_API=no
 Environment=TWS_ACCEPT_INCOMING=accept
 Environment=EXISTING_SESSION_DETECTED_ACTION=primary
 

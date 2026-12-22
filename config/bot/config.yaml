@@ -4,4 +4,4 @@ connection:
   client_id: 1
 
 database:
-  path: "data/live_positions.db"
+  path: "data/bot_positions.db"

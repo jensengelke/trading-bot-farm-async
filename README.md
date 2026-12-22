@@ -17,7 +17,7 @@ Configuration is kept in a `config` sub-directory of this repo. Multiple instanc
 
 For example
 - directory `config/paper` holds all configuration for paper trading
-- directory `config/live` holds all configuration for live trading
+- directory `config/bot` holds all configuration for live trading
 - directory `config/live_secondary` holds all configuration for live trading on a secondary account.
 
 Each instance-config directory holds at least two configuration files:

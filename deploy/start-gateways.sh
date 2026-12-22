@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start the Gateway containers one at a time. The next one starts only after the previous
 # one is logged in, i.e. after you approved its 2FA prompt.
-# Usage: deploy/start-gateways.sh [instance ...]   (default: live-read live)
+# Usage: deploy/start-gateways.sh [instance ...]   (default: main bot)
 # Env:   LOGIN_TIMEOUT seconds to wait per instance (default 600)
 #
 # "Logged in" = the Gateway API port is open INSIDE the container. Probing the published host
@@ -10,14 +10,14 @@ set -uo pipefail
 
 LOGIN_TIMEOUT="${LOGIN_TIMEOUT:-600}"
 instances=("$@")
-[ ${#instances[@]} -eq 0 ] && instances=(live-read live)
+[ ${#instances[@]} -eq 0 ] && instances=(main bot)
 
 api_open_in_container() {
 	podman exec "ib-gateway-$1" bash -c 'timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/4001"' 2>/dev/null
 }
 
 for inst in "${instances[@]}"; do
-	case "$inst" in live | live-read) ;; *) echo "unknown instance: $inst" >&2; exit 2 ;; esac
+	case "$inst" in bot | main) ;; *) echo "unknown instance: $inst" >&2; exit 2 ;; esac
 	unit="ib-gateway-${inst}.service"
 	echo ">> starting $unit. Approve the 2FA prompt on your phone when it arrives."
 	systemctl --user start --no-block "$unit"

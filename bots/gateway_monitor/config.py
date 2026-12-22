@@ -28,7 +28,7 @@ class GatewayMonitorConfig(BaseModel):
     )
     restart_command: Optional[str] = Field(
         default=None,
-        description="Command that restarts the Gateway container, e.g. 'systemctl --user restart ib-gateway-live.service'. "
+        description="Command that restarts the Gateway container, e.g. 'systemctl --user restart ib-gateway-bot.service'. "
                     "Empty: only alert, never restart"
     )
 

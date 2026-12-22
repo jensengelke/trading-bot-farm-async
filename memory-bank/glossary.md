@@ -3,13 +3,13 @@
 | Term | Meaning |
 |---|---|
 | **Farm** | The running application: `trading_bot_farm.py --config config/<instance>`. |
-| **Instance** | One directory under `config/` (for example `live`, `live-read`). Its name is the instance name. It selects the IB connection, the database file (`database.path`) and the log directory (`logs/<instance>/`). |
+| **Instance** | One directory under `config/` (for example `bot`, `main`). Its name is the instance name. It selects the IB connection, the database file (`database.path`) and the log directory (`logs/<instance>/`). |
 | **Bot** | A class named `Bot` in `bots/<type>/bot.py`, extending `BotBase`. |
 | **Bot type** | The `type:` value in a bot YAML. It must equal the directory name under `bots/`. |
 | **Bot id** | The bot YAML file name without `.yaml`. Used in logs, `orderRef` and the database. |
 | **System config** | `config.yaml` (public) deep-merged with `.secret-config.yaml` (secret wins). Validated by `ConfigModel`. |
 | **Bot config** | `config/<instance>/<bot id>.yaml`. Every `*.yaml` except `config.yaml` and `.secret-config.yaml` is a bot. Rename a file to something else (for example `.bak`) to disable a bot. |
-| **live / live-read** | The two instances in use. `live` trades (port 4001); `live-read` only observes (port 4002, separate IB user). |
+| **bot / main** | The two instances in use. `bot` trades (port 4001); `main` observes and will run `dax_income` (port 4002, separate IB user). |
 | **IB Gateway / TWS** | Interactive Brokers' headless / full desktop API server. The farm connects to it by socket. |
 | **IBC** | "IB Controller": automates Gateway login and dialogs inside the Gateway container. Its repository was archived in September 2026. |
 | **Watchdog** | `ib_async.Watchdog`: legacy farm-side component that started/killed Gateway; removed from the farm (Gateway now runs standalone in containers). |

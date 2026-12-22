@@ -1,18 +1,18 @@
-# IB Gateway + IBC for instance "live" (rootless Podman, managed by systemd via Quadlet).
+# IB Gateway + IBC for instance "bot" (rootless Podman, managed by systemd via Quadlet).
 # Install: see docs/linux-containers.md. Copy to ~/.config/containers/systemd/ and adapt.
-# Host side: the farm connects to 127.0.0.1:4001 (same value as config/live/config.yaml).
-# Secrets are NOT in this file: user id in ~/.config/ib-gateway/live.env (live.env.example),
-# password as Podman secret "ib-live-password".
+# Host side: the farm connects to 127.0.0.1:4001 (same value as config/bot/config.yaml).
+# Secrets are NOT in this file: user id in ~/.config/ib-gateway/bot.env (bot.env.example),
+# password as Podman secret "ib-bot-password".
 # Own settings directory per instance is required: IBC deletes autorestart files when it finds
 # more than one in the same settings path, which would force 2FA.
 
 [Unit]
-Description=IB Gateway (IBC) for farm instance live
+Description=IB Gateway (IBC) for farm instance bot
 Wants=network-online.target
 After=network-online.target
 
 [Container]
-ContainerName=ib-gateway-live
+ContainerName=ib-gateway-bot
 # Pin an exact tag (gnzsnz/ib-gateway moves from IBC to ibcontroller on master, not before 2027-01-10).
 Image=ghcr.io/gnzsnz/ib-gateway:10.50.1l
 AutoUpdate=disabled
@@ -29,13 +29,13 @@ PublishPort=127.0.0.1:4001:4003
 #PublishPort=127.0.0.1:5900:5900
 
 # Gateway settings (jts.ini, autorestart file, encrypted settings) and Gateway logs (launcher.log).
-Volume=%h/ib-gateway/live/settings:/home/ibgateway/tws_settings:Z
+Volume=%h/ib-gateway/bot/settings:/home/ibgateway/tws_settings:Z
 
-EnvironmentFile=%h/.config/ib-gateway/live.env
-Secret=ib-live-password
-Environment=TWS_PASSWORD_FILE=/run/secrets/ib-live-password
-#Secret=ib-live-vnc
-#Environment=VNC_SERVER_PASSWORD_FILE=/run/secrets/ib-live-vnc
+EnvironmentFile=%h/.config/ib-gateway/bot.env
+Secret=ib-bot-password
+Environment=TWS_PASSWORD_FILE=/run/secrets/ib-bot-password
+#Secret=ib-bot-vnc
+#Environment=VNC_SERVER_PASSWORD_FILE=/run/secrets/ib-bot-vnc
 
 Environment=TRADING_MODE=live
 Environment=TWS_SETTINGS_PATH=/home/ibgateway/tws_settings

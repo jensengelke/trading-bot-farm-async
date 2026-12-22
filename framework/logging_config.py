@@ -28,7 +28,7 @@ class LoggingConfig:
         Initialize logging configuration.
         
         Args:
-            instance_name: Name of the instance (e.g., 'live', 'paper')
+            instance_name: Name of the instance (e.g., 'bot', 'main')
         """
         self.instance_name = instance_name
         self.log_dir = Path("logs") / instance_name
@@ -207,7 +207,7 @@ def initialize_logging(instance_name: str) -> LoggingConfig:
     Initialize the global logging configuration.
     
     Args:
-        instance_name: Name of the instance (e.g., 'live', 'paper')
+        instance_name: Name of the instance (e.g., 'bot', 'main')
         
     Returns:
         LoggingConfig instance

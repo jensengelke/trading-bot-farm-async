@@ -1,9 +1,9 @@
 """
 Export / import the trading database as a text file.
 
-  python db_tool.py export data/live_positions.db live-export.json
-  python db_tool.py import data/live_positions.db live-export.json --dry-run
-  python db_tool.py import data/live_positions.db live-export.json
+  python db_tool.py export data/bot_positions.db bot-export.json
+  python db_tool.py import data/bot_positions.db bot-export.json --dry-run
+  python db_tool.py import data/bot_positions.db bot-export.json
 
 Use a name ending in .gz for a compressed file. Import merges into an existing database (see
 framework/db_transfer.py for the rules); stop the farm before importing into its database.

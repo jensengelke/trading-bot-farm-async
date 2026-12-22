@@ -103,7 +103,7 @@ class ProbeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(FakeIB.instances[0].disconnected)
 
     async def test_half_dead_gateway_contract_lookup_timeout_fails(self):
-        # The state seen on live-read: socket open, account answered, contract lookup silent.
+        # The state seen on main: socket open, account answered, contract lookup silent.
         FakeIB.qualify_hangs = True
         with self.assertRaisesRegex(probe_gateway.ProbeFailed, "contract lookup SPX: no answer"):
             await probe_gateway.probe_once("127.0.0.1", 4001, 96, 0.2)
