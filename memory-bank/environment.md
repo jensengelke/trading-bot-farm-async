@@ -66,5 +66,5 @@ Working directory must be the repo root: logs go to `logs/<instance>/` and datab
 ## Secrets
 
 - `.secret-config.yaml` is gitignored. Never print its values in logs, docs, tests or chat.
-- **Open issue:** `config/bot/ibc_config.ini` and `config/main/ibc_config.ini` were removed from the tree on 2026-12-21, but they had a non-empty `IbLoginId` and `IbPassword` and stay in git history (first committed in `4226a1f`). Treat the credentials as exposed and rotate them. Tracked in [`docs/todo.md`](../docs/todo.md).
+- `config/bot/ibc_config.ini` and `config/main/ibc_config.ini` were removed from the tree on 2026-12-21. Their `IbLoginId` and `IbPassword` stay in git history (first committed in `4226a1f`) but were only the default values of the IBC `config.ini` and never valid for any account, so no rotation is needed.
 - Gateway credentials live in Podman secrets on Linux (`docs/linux-containers.md`). The farm itself no longer handles or passes Gateway credentials.

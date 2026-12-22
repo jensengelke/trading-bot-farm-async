@@ -70,6 +70,14 @@ class TestRules(unittest.TestCase):
         self.assertEqual((a.term_points, a.strike_points), (3, 3))
         self.assertEqual((c.term_points, c.strike_points), (1, 1))
 
+    def test_open_tranche_on_the_same_expiry_costs_one_point_each(self):
+        a = cand("20270108", 24500)   # term 2, strike 3 = 5, two open tranches here -> 3
+        b = cand("20270115", 24500)   # term 1, strike 3 = 4, none open -> 4
+        ranked = score_candidates([a, b], 11.6, 5, open_expiries=["20270108", "20270108", "20270122"])
+        self.assertEqual([x.score for x in ranked], [4, 3])
+        self.assertEqual(ranked[0], b)
+        self.assertEqual((a.same_expiry_points, b.same_expiry_points), (-2, 0))
+
     def test_term_points_count_expiries_below_min_credit_too(self):
         cheap = cand("20270108", 24500, credit=9.0)
         ok = cand("20270115", 24500, credit=12.0)

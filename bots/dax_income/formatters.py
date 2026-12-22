@@ -58,9 +58,10 @@ def format_tranche_proposal(
     ]
     for number, c in enumerate(candidates, start=1):
         below = " ⚠️ below minimum credit" if c.credit is not None and c.credit < min_credit - 1e-9 else ""
+        same_expiry = f" - same expiry {-c.same_expiry_points}" if c.same_expiry_points else ""
         lines.append(
             f"{number}. {c.label} | Δ {_fmt_delta(c.short_delta)} | credit {_fmt_credit(c.credit)}"
-            f"{below} | score {c.score} (term {c.term_points} + strike {c.strike_points})"
+            f"{below} | score {c.score} (term {c.term_points} + strike {c.strike_points}{same_expiry})"
         )
         legs = trade_string(symbol, [
             (True, c.expiry, c.short_strike, quantity, c.short_mid),

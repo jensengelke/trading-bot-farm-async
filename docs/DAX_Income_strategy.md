@@ -88,7 +88,7 @@ Ergebnis der Rückfragen. Diese Punkte haben Vorrang vor dem Text oben.
 
 ## Präzisierungen und Messungen (2026-12-21, Teil 2)
 
-* **Punkte:** Strike durch 250 teilbar = 3, nur durch 50 teilbar = 1, sonst 0. Laufzeitpunkte werden nur über Laufzeiten vergeben, die mindestens einen Kandidaten im Delta-Band haben (kürzeste Laufzeit = höchste Punktzahl). Gesamtpunktzahl = Laufzeitpunkte + Strikepunkte.
+* **Punkte:** Strike durch 250 teilbar = 3, nur durch 50 teilbar = 1, sonst 0. Laufzeitpunkte werden nur über Laufzeiten vergeben, die mindestens einen Kandidaten im Delta-Band haben (kürzeste Laufzeit = höchste Punktzahl). Gesamtpunktzahl = Laufzeitpunkte + Strikepunkte, minus 1 Punkt für jede bestehende Tranche mit demselben Verfall (Verteilung der Positionen über die Verfälle).
 * **Order-Form:** Bracket aus Kombi-Order (Parent) und GTC Take Profit (Child). Beide mit `transmit=False`, ein Transmit in TWS gibt beide frei.
 * **Transmit:** Der Nutzer meldet sich mit einem anderen Benutzer in TWS / Client Portal an.
 * **Messung `main`, Port 4002:** DAX Index: Fehler 354. ODAX Option (20270108 24500 P): Fehler 10089 ("required market data packages to access data via API are not subscribed", EUREX/OPT/Top). Verzögerte Daten (Typ 3) liefern ein Modell-Delta (-0,163), aber Bid, Ask und Last sind -1 (Messung nach Eurex Handelsschluss, nicht wiederholt während der Handelszeit).

@@ -432,7 +432,8 @@ class Bot(BotBase):
             found = await self._band_for_expiry(expiry, spot, chain_strikes)
             self.logger.info(f"Expiry {expiry}: {len(found)} spread(s) with the short put in the delta band")
             in_band += found
-        return score_candidates(in_band, cfg.min_credit, cfg.max_candidates)
+        open_expiries = [p.expiration for p in self._exposed_tranches()]
+        return score_candidates(in_band, cfg.min_credit, cfg.max_candidates, open_expiries)
 
     async def _find_hedge(self, today: date, spot: float) -> Optional[Hedge]:
         cfg = self.validated_config

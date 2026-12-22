@@ -29,10 +29,11 @@ class Candidate:
     open_interest: Optional[float] = None   # short leg
     term_points: int = 0
     strike_points: int = 0
+    same_expiry_points: int = 0             # minus 1 for each open tranche on the same expiry
 
     @property
     def score(self) -> int:
-        return self.term_points + self.strike_points
+        return self.term_points + self.strike_points + self.same_expiry_points
 
     @property
     def label(self) -> str:
@@ -86,13 +87,15 @@ def strike_points(strike: float) -> int:
 
 
 def score_candidates(
-    in_band: Sequence[Candidate], min_credit: float, max_candidates: int
+    in_band: Sequence[Candidate], min_credit: float, max_candidates: int,
+    open_expiries: Sequence[str] = (),
 ) -> List[Candidate]:
     """
     Rank candidates whose short put is inside the delta band.
 
     Term points are given over the expiries that have at least one candidate in the band:
-    longest expiry gets 1 point, the shortest the highest. Total = term + strike points.
+    longest expiry gets 1 point, the shortest the highest. Total = term + strike points, minus
+    1 point for each open tranche (``open_expiries``, one entry per tranche) on the same expiry.
     Candidates below ``min_credit`` are dropped (after the term points are assigned). Ties
     go to the shorter expiry, then the smaller bid/ask width, then the larger open interest.
     """
@@ -102,6 +105,7 @@ def score_candidates(
     for candidate in in_band:
         candidate.term_points = term[candidate.expiry]
         candidate.strike_points = strike_points(candidate.short_strike)
+        candidate.same_expiry_points = -sum(1 for e in open_expiries if e == candidate.expiry)
         if candidate.credit is None or candidate.credit < min_credit - 1e-9:
             continue
         ranked.append(candidate)

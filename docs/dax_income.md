@@ -28,7 +28,7 @@ If the conditions fail the bot logs why and sends nothing. They are evaluated on
 
 Fridays at least `min_dte` (7) days away, up to `max_weeks` (4) weeks after the current week, that exist in the `ODAX` chain. The short put needs |delta| between `delta_min` and `delta_max` (0.095 and 0.11); the long put is `wing_width` (250) points lower. Mid credit must be at least `min_credit` (11.60).
 
-Score = term points + strike points. Term points go over the expiries that have at least one spread in the delta band: the shortest expiry gets the highest number, the longest 1. Strike points: 3 if the short strike divides by 250, 1 if only by 50, else 0. Ties go to the shorter expiry, the smaller bid/ask width, then the larger open interest. Spreads with a delta in the band but a credit below the minimum still count for the term points and are then dropped.
+Score = term points + strike points - 1 for each open tranche on the same expiry (so new tranches spread over the expiries). Term points go over the expiries that have at least one spread in the delta band: the shortest expiry gets the highest number, the longest 1. Strike points: 3 if the short strike divides by 250, 1 if only by 50, else 0. Ties go to the shorter expiry, the smaller bid/ask width, then the larger open interest. Spreads with a delta in the band but a credit below the minimum still count for the term points and are then dropped.
 
 The hedge is a put butterfly on the Friday nearest to `hedge_target_dte` (30): buy 1 at the next 50-point strike below the index, sell 2 at 5 % below, buy 1 at 8 % below (each rounded down to a multiple of 50). A message warns when the tranches hold more than `hedge_warn_contracts` (6) contracts.
 
