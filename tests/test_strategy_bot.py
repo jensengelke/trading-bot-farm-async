@@ -298,5 +298,113 @@ class TestChaseDeadline(ChaseTestCase):
         self.bot._order_service.cancel_order.assert_called_once()  # only the normal max-adjustments cancel
 
 
+EXIT_CONDITIONS = [{"name": "delta_limit", "type": "position_delta", "operator": ">=", "threshold": 0.5}]
+
+
+def make_position(position_id="pos1", status="OPEN"):
+    return SimpleNamespace(
+        position_id=position_id, status=status, quantity=2, signed_entry_price=-1.5,
+        legs=[
+            {"leg_id": "short_put", "con_id": 11, "ratio": 1, "action": "SELL", "status": "OPEN"},
+            {"leg_id": "long_put", "con_id": 12, "ratio": 1, "action": "BUY", "status": "OPEN"},
+        ],
+    )
+
+
+class ExitTestCase(StrategyBotTestCase):
+    def setUp(self):
+        super().setUp()
+        self.bot = Bot("strategy_x", make_config(exit_conditions=EXIT_CONDITIONS), MagicMock(), self.conn_mgr)
+        self.bot.ib = self.ib
+        self.bot._order_service = MagicMock()
+        self.position_manager = self.bot._order_service.position_manager
+        patcher = patch.object(strategy_bot.asyncio, "sleep", new=AsyncMock())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class TestCheckExitConditions(ExitTestCase):
+    def setUp(self):
+        super().setUp()
+        self.bot._close_position = AsyncMock()
+        self.position_manager.get_open_positions.return_value = [make_position()]
+
+    async def check(self, greeks):
+        with patch.object(strategy_bot, "calculate_position_greeks", new=AsyncMock(return_value=greeks)) as calc:
+            await self.bot._check_exit_conditions()
+        return calc
+
+    async def test_met_conditions_close_the_position(self):
+        calc = await self.check({"delta": 0.6})
+        self.bot._close_position.assert_awaited_once()
+        # signed ratios: SELL negative, BUY positive
+        legs_data = calc.call_args.args[1]
+        self.assertEqual(legs_data["short_put"], {"con_id": 11, "ratio": -1})
+        self.assertEqual(legs_data["long_put"], {"con_id": 12, "ratio": 1})
+
+    async def test_unmet_conditions_leave_the_position(self):
+        await self.check({"delta": 0.1})
+        self.bot._close_position.assert_not_awaited()
+
+    async def test_unavailable_greeks_do_not_close(self):
+        await self.check(None)
+        self.bot._close_position.assert_not_awaited()
+
+    async def test_position_that_is_not_open_or_still_opening_is_skipped(self):
+        self.position_manager.get_open_positions.return_value = [
+            make_position("pos1", "EXIT_WORKING"), make_position("pos2"),
+        ]
+        self.bot._opening_position_id = "pos2"
+        calc = await self.check({"delta": 0.6})
+        calc.assert_not_awaited()
+        self.bot._close_position.assert_not_awaited()
+
+
+class TestClosePosition(ExitTestCase):
+    def setUp(self):
+        super().setUp()
+        legs = [StrategyLegConfig(**raw) for raw in make_config()["legs"]]
+        contracts = [Contract(conId=11), Contract(conId=12)]
+        self.bot._position_contracts = AsyncMock(return_value=list(zip(legs, contracts)))
+        self.bot._monitor_mid_prices = AsyncMock(return_value=-1.52)
+        self.position_manager.get_position.return_value = SimpleNamespace(status="EXIT_WORKING")
+
+    def statuses(self):
+        return [call.args[1] for call in self.position_manager.update_position_status.call_args_list]
+
+    async def test_sells_the_combo_at_mid_and_keeps_a_filled_position_to_the_framework(self):
+        self.bot._order_service.place_order.return_value = make_trade(status="Filled", avg_fill=-1.5)
+        self.ib.trades.return_value = [self.bot._order_service.place_order.return_value]
+
+        await self.bot._close_position(make_position())
+
+        args = self.bot._order_service.place_order.call_args.args
+        self.assertEqual(args[1], "pos1")
+        self.assertEqual(args[2].secType, "BAG")
+        self.assertEqual((args[3].action, args[3].totalQuantity, args[3].lmtPrice), ("SELL", 2, -1.5))
+        self.assertEqual(args[4], "close")
+        self.assertEqual(self.statuses(), ["EXIT_WORKING"])  # CLOSED comes from the order service
+
+    async def test_unfilled_order_steps_down_then_cancels_and_reopens_the_position(self):
+        trade = make_trade(status="Submitted")
+        self.bot._order_service.place_order.return_value = trade
+        self.ib.trades.return_value = [trade]
+
+        await self.bot._close_position(make_position())
+
+        prices = [call.kwargs["limit_price"] for call in self.bot._order_service.modify_order.call_args_list]
+        self.assertEqual(prices, [-1.55, -1.6])  # max_price_adjustments is 2
+        self.bot._order_service.cancel_order.assert_called_once()
+        self.assertEqual(self.statuses(), ["EXIT_WORKING", "OPEN"])
+
+    async def test_no_mid_price_places_no_order(self):
+        self.bot._monitor_mid_prices = AsyncMock(return_value=None)
+
+        await self.bot._close_position(make_position())
+
+        self.bot._order_service.place_order.assert_not_called()
+        self.assertEqual(self.statuses(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

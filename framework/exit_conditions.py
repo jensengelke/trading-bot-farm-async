@@ -202,17 +202,20 @@ async def calculate_position_greeks(
     ib: IB,
     legs_data: Dict[str, Any],
     logger: logging.Logger
-) -> Dict[str, float]:
+) -> Optional[Dict[str, float]]:
     """
     Calculate greeks for a position based on its legs.
     
     Args:
         ib: IB connection instance
-        legs_data: Dictionary containing leg information
+        legs_data: Dictionary containing leg information. Each leg has a signed ``ratio`` and
+            either ``con_id`` or ``symbol``, ``expiration``, ``strike`` and ``right``
         logger: Logger instance
         
     Returns:
-        Dictionary with position greeks (delta, gamma, theta, vega)
+        Dictionary with position greeks (delta, gamma, theta, vega), or None when a leg could
+        not be qualified or has no greeks yet (a partial sum would be wrong and could trigger
+        an exit condition by mistake)
     """
     try:
         position_greeks = {
@@ -224,41 +227,44 @@ async def calculate_position_greeks(
         
         # Reconstruct option contracts from legs_data
         for leg_name, leg_info in legs_data.items():
-            symbol = leg_info['symbol']
-            expiration = leg_info['expiration']
-            strike = leg_info['strike']
-            right = leg_info['right']
             ratio = leg_info['ratio']
             
-            # Create option contract
-            option = Option(symbol, expiration, strike, right, "SMART", currency="USD")
+            if leg_info.get('con_id'):
+                option = Contract(conId=leg_info['con_id'])
+            else:
+                option = Option(
+                    leg_info['symbol'], leg_info['expiration'], leg_info['strike'], leg_info['right'],
+                    "SMART", currency="USD"
+                )
             
             # Qualify contract
             qualified = await ib.qualifyContractsAsync(option)
             if not qualified or not isinstance(qualified[0], Contract):
                 logger.warning(f"Could not qualify option for leg '{leg_name}'")
-                continue
+                return None
             
             contract = qualified[0]
             
             # Request market data with greeks
             ticker = ib.reqMktData(contract, "", False, False)
             await asyncio.sleep(2)  # Wait for greeks to populate
-            
-            # Extract greeks and apply ratio
-            if ticker.modelGreeks:
-                greeks = ticker.modelGreeks
-                position_greeks['delta'] += (greeks.delta or 0.0) * ratio
-                position_greeks['gamma'] += (greeks.gamma or 0.0) * ratio
-                position_greeks['theta'] += (greeks.theta or 0.0) * ratio
-                position_greeks['vega'] += (greeks.vega or 0.0) * ratio
+            greeks = ticker.modelGreeks
             
             # Cancel market data
             ib.cancelMktData(contract)
+            
+            # Extract greeks and apply ratio
+            if not greeks:
+                logger.warning(f"No greeks available for leg '{leg_name}'")
+                return None
+            position_greeks['delta'] += (greeks.delta or 0.0) * ratio
+            position_greeks['gamma'] += (greeks.gamma or 0.0) * ratio
+            position_greeks['theta'] += (greeks.theta or 0.0) * ratio
+            position_greeks['vega'] += (greeks.vega or 0.0) * ratio
         
         logger.debug(f"Calculated position greeks: {position_greeks}")
         return position_greeks
         
     except Exception as e:
         logger.error(f"Error calculating position greeks: {e}", exc_info=True)
-        return {'delta': 0.0, 'gamma': 0.0, 'theta': 0.0, 'vega': 0.0}
+        return None

@@ -14,7 +14,7 @@ from framework.decorators import trace_all_methods
 from framework.option_utils import find_option_by_delta
 from framework.entry_conditions import EntryConditionEvaluator
 from framework.exit_conditions import ExitConditionEvaluator, calculate_position_greeks
-from framework.order_service import ROLE_OPEN, ROLE_STOP_LOSS, ROLE_TAKE_PROFIT, resolve_fill
+from framework.order_service import ROLE_CLOSE, ROLE_OPEN, ROLE_STOP_LOSS, ROLE_TAKE_PROFIT, resolve_fill
 import pytz
 import uuid
 
@@ -34,6 +34,8 @@ ENTRY_CONNECTION_WAIT_SECONDS = 300.0
 # Slack on top of the planned chase length (wait * (adjustments + 1)) before a still-working order
 # is cancelled instead of chased further (covers a short reconnect during a normal chase).
 CHASE_DEADLINE_GRACE_SECONDS = 15.0
+# Seconds between two evaluations of the exit conditions of the open positions.
+EXIT_CHECK_INTERVAL_SECONDS = 60.0
 
 
 @trace_all_methods
@@ -86,6 +88,9 @@ class Bot(BotBase):
         
         # Virtual position currently being opened (bracket orders attach to it)
         self._position_id: Optional[str] = None
+        # Same position while its entry (chase and brackets) is running: not evaluated for exit
+        self._opening_position_id: Optional[str] = None
+        self._exit_task: Optional[asyncio.Task] = None
     
     def _on_ib_error(self, reqId: int, errorCode: int, errorString: str, contract: Contract) -> None:
         """
@@ -129,6 +134,9 @@ class Bot(BotBase):
         except Exception as e:
             self.logger.error(f"Failed to get IB connection: {e}", exc_info=True)
             raise
+        
+        if self._exit_condition_evaluator:
+            self._exit_task = asyncio.create_task(self._exit_monitor_loop())
         
         # Main loop - run until stop is requested
         while not self._stop_requested:
@@ -869,21 +877,7 @@ class Bot(BotBase):
             max_adjustments = self.validated_config.max_price_adjustments
             wait_seconds = self.validated_config.price_adjustment_wait_seconds
             
-            # Create combo contract
-            combo = Contract()
-            combo.symbol = self.validated_config.underlying_symbol
-            combo.secType = "BAG"
-            combo.currency = "USD"
-            combo.exchange = "SMART"
-            
-            combo.comboLegs = []
-            for leg_config, contract in option_contracts:
-                leg = ComboLeg()
-                leg.conId = contract.conId
-                leg.ratio = abs(leg_config.ratio)
-                leg.action = "SELL" if leg_config.ratio < 0 else "BUY"
-                leg.exchange = "SMART"
-                combo.comboLegs.append(leg)
+            combo = self._build_combo(option_contracts)
             
             # Create the virtual position this order opens. The framework persists it
             # together with a snapshot of this bot's configuration and assigns the orderRef.
@@ -910,6 +904,7 @@ class Bot(BotBase):
                 ],
             )
             self._position_id = position.position_id
+            self._opening_position_id = position.position_id
             
             # Create limit order
             order = LimitOrder("BUY", num_contracts, limit_price)
@@ -1004,6 +999,155 @@ class Bot(BotBase):
             
         except Exception as e:
             self.logger.error(f"Error placing strategy order: {e}", exc_info=True)
+        finally:
+            self._opening_position_id = None
+    
+    def _build_combo(self, option_contracts: List[Tuple[StrategyLegConfig, Contract]]) -> Contract:
+        """Build the BAG contract of the strategy; BUY orders open it and SELL orders close it."""
+        combo = Contract()
+        combo.symbol = self.validated_config.underlying_symbol
+        combo.secType = "BAG"
+        combo.currency = "USD"
+        combo.exchange = "SMART"
+        
+        combo.comboLegs = []
+        for leg_config, contract in option_contracts:
+            leg = ComboLeg()
+            leg.conId = contract.conId
+            leg.ratio = abs(leg_config.ratio)
+            leg.action = "SELL" if leg_config.ratio < 0 else "BUY"
+            leg.exchange = "SMART"
+            combo.comboLegs.append(leg)
+        return combo
+    
+    async def _exit_monitor_loop(self) -> None:
+        """Evaluate the exit conditions of this bot's open positions every EXIT_CHECK_INTERVAL_SECONDS."""
+        while not self._stop_requested:
+            await asyncio.sleep(EXIT_CHECK_INTERVAL_SECONDS)
+            try:
+                if await self._wait_for_connection():
+                    await self._check_exit_conditions()
+            except Exception as e:
+                self.logger.error(f"Error evaluating exit conditions: {e}", exc_info=True)
+    
+    async def _check_exit_conditions(self) -> None:
+        """
+        Evaluate the exit conditions for every open position of this bot and close the ones
+        whose conditions are all met.
+        """
+        assert self.ib is not None, "IB connection is not initialized"
+        assert self._exit_condition_evaluator is not None, "No exit conditions configured"
+        
+        for position in self.order_service.position_manager.get_open_positions(self.bot_id):
+            if position.status != "OPEN" or position.position_id == self._opening_position_id:
+                continue
+            
+            # Signed ratios: BUY positive, SELL negative
+            legs_data = {
+                leg["leg_id"]: {
+                    "con_id": leg["con_id"],
+                    "ratio": -leg["ratio"] if leg["action"] == "SELL" else leg["ratio"],
+                }
+                for leg in position.legs
+                if leg["status"] == "OPEN"
+            }
+            greeks = await calculate_position_greeks(self.ib, legs_data, self.logger)
+            if greeks is None:
+                self.logger.warning(
+                    f"Position {position.position_id}: greeks not available, exit conditions not evaluated"
+                )
+                continue
+            
+            position_data = {
+                "position_id": position.position_id,
+                "quantity": position.quantity,
+                "entry_price": position.signed_entry_price,
+            }
+            if await self._exit_condition_evaluator.evaluate_all(self.ib, position_data, greeks):
+                self.logger.info(f"Exit conditions met for position {position.position_id}: closing it")
+                await self._close_position(position)
+    
+    async def _position_contracts(self, position) -> Optional[List[Tuple[StrategyLegConfig, Contract]]]:
+        """Qualified contracts of a stored position, paired with the leg configuration of the same name."""
+        assert self.ib is not None, "IB connection is not initialized"
+        leg_configs = {leg_config.name: leg_config for leg_config in self.validated_config.legs}
+        option_contracts = []
+        for leg in position.legs:
+            leg_config = leg_configs.get(leg["leg_id"])
+            if leg_config is None:
+                self.logger.error(f"Position {position.position_id}: leg '{leg['leg_id']}' is not in the configuration")
+                return None
+            qualified = await self.ib.qualifyContractsAsync(Contract(conId=leg["con_id"]))
+            if not qualified or not isinstance(qualified[0], Contract):
+                self.logger.error(f"Position {position.position_id}: could not qualify leg '{leg['leg_id']}'")
+                return None
+            option_contracts.append((leg_config, qualified[0]))
+        return option_contracts
+    
+    async def _close_position(self, position) -> None:
+        """
+        Close a position with a SELL limit order on its combo, starting at the current mid price
+        and stepping toward the market like the entry chase. The position's stop loss and take
+        profit stay in place; the framework cancels them when the close order fills. If the
+        order does not fill, the position goes back to OPEN and the next check tries again.
+        """
+        assert self.ib is not None, "IB connection is not initialized"
+        position_manager = self.order_service.position_manager
+        
+        option_contracts = await self._position_contracts(position)
+        if option_contracts is None:
+            return
+        min_tick = await self._get_combo_min_tick(option_contracts)
+        mid_price = await self._monitor_mid_prices(option_contracts)
+        if mid_price is None:
+            self.logger.error(f"Position {position.position_id}: no mid price, not closing now")
+            return
+        
+        max_adjustments = self.validated_config.max_price_adjustments
+        wait_seconds = self.validated_config.price_adjustment_wait_seconds
+        limit_price = self._round_to_min_tick(mid_price, min_tick)
+        combo = self._build_combo(option_contracts)
+        
+        position_manager.update_position_status(position.position_id, "EXIT_WORKING")
+        trade: Optional[Trade] = None
+        try:
+            order = LimitOrder("SELL", position.quantity, limit_price)
+            order.tif = "DAY"
+            self.logger.info(f"Placing close order: SELL {position.quantity} @ {limit_price:.2f}")
+            trade = self.order_service.place_order(self.ib, position.position_id, combo, order, ROLE_CLOSE)
+            
+            for adjustment in range(max_adjustments + 1):
+                await asyncio.sleep(wait_seconds)
+                refreshed = await self._current_trade(trade)
+                if refreshed is None:
+                    break
+                trade = refreshed
+                if trade.orderStatus.status in OrderStatus.DoneStates:
+                    break
+                if adjustment < max_adjustments:
+                    # SELL: a lower price is easier to fill
+                    limit_price = self._round_to_min_tick(limit_price - min_tick, min_tick)
+                    self.logger.info(
+                        f"Close order not filled - adjusting price to {limit_price:.2f} "
+                        f"(adjustment {adjustment + 1}/{max_adjustments})"
+                    )
+                    self.order_service.modify_order(self.ib, trade, limit_price=limit_price)
+                else:
+                    self.logger.warning("Max price adjustments reached - cancelling close order")
+                    self.order_service.cancel_order(self.ib, trade)
+        except Exception as e:
+            self.logger.error(f"Error closing position {position.position_id}: {e}", exc_info=True)
+        
+        if trade is not None and trade.orderStatus.status == "Filled":
+            _, fill_price = resolve_fill(trade)
+            self.logger.info(f"Position {position.position_id} closed at {fill_price}")
+            return
+        
+        # Not closed: the position is exposed (with its brackets) and is checked again
+        current = position_manager.get_position(position.position_id)
+        if current is not None and current.status == "EXIT_WORKING":
+            position_manager.update_position_status(position.position_id, "OPEN")
+        self.logger.warning(f"Position {position.position_id} was not closed; exit conditions are evaluated again")
     
     def _chase_clock(self) -> float:
         """Monotonic seconds, used for the chase deadline."""
@@ -1135,6 +1279,10 @@ class Bot(BotBase):
         """
         self.logger.info("Stopping Strategy bot")
         self._stop_requested = True
+        
+        if self._exit_task:
+            self._exit_task.cancel()
+            self._exit_task = None
         
         # Unsubscribe from error events
         if self.ib:

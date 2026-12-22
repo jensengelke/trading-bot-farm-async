@@ -85,8 +85,9 @@ Code and configuration changes for the framework and bots:
   - The files `config/bot/ibc_config.ini` and `config/main/ibc_config.ini` are removed from the tree (2026-12-21), but `IbLoginId` and `IbPassword` still have values in git history (first commit `4226a1f`). Change the IB password (and username if it is a real login) for both accounts, update the Podman secrets, and rewrite history or keep the repository private. 
   - No credential rolling necessary. These were just the default values of config.ini and never valid for any account.
 
-- [ ] **Wire exit conditions into strategies**
+- [x] **Wire exit conditions into strategies**
   - Connect `framework/exit_conditions.py` evaluation into `strategy` bot and future trading strategies.
+  - Done for the `strategy` bot (2026-12-22, unit-tested only, not run against a Gateway). Future strategies use the same pieces (`ExitConditionEvaluator`, `calculate_position_greeks`).
 
 - [ ] **Complete OptionOmega bot**
   - Implement strike selection, combo building, entry chase, broker exits, and deadline close (see [`docs/optionomega.md`](optionomega.md) and [`memory-bank/bots/optionomega.md`](../memory-bank/bots/optionomega.md)).

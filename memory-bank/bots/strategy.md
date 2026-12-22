@@ -37,11 +37,11 @@ Throw-away relay harness as above (not in the repo); real bot code, real `OrderS
 
 ## State and persistence
 
-- Position is created by `order_service.create_position(...)` with its legs and `exit_conditions` (stored on the in-memory `VirtualPosition`, not in the database).
+- Position is created by `order_service.create_position(...)` with its legs and `exit_conditions` (stored on the in-memory `VirtualPosition`, not in the database; the exit loop uses the bot's current config, not the stored list).
 - Schema v4 (`ENTRY_PENDING` then `OPEN` then `CLOSED`). Fills and commissions are persisted by `OrderService`.
 
 ## Known issues and notes
 
-- `exit_conditions` are validated and an `ExitConditionEvaluator` is built in `__init__`, but nothing evaluates it. The framework side is ready; later strategies will use it.
+- **Exit conditions (added 2026-12-22, unit-tested only, not run against a Gateway):** with `exit_conditions` configured, `start()` runs `_exit_monitor_loop` (every `EXIT_CHECK_INTERVAL_SECONDS`, 60) which calls `_check_exit_conditions` for the bot's `OPEN` positions (not the one whose entry is still running, `_opening_position_id`). Greeks come from `calculate_position_greeks` by `con_id` with signed ratios; `None` (a leg without greeks) skips the position. When `evaluate_all` is true, `_close_position` sets `EXIT_WORKING`, places a SELL `close` limit order on the BAG at the mid price (sampled by `_monitor_mid_prices`) and steps the price down by the min tick per `price_adjustment_wait_seconds`, then cancels after `max_price_adjustments`. TP/SL are not cancelled by the bot; `OrderService` cancels them when the close fills. An unfilled close sets the position back to `OPEN`, so the next interval retries. Legs are matched to the config by name (`leg_id`); a renamed leg skips the position.
 - Premium sign: credits are negative. `strategy_fkk` sets `max_premium: -1.30` for "at least 1.30 credit"; `strategy_jadelizzard` sets `min_premium: -3.50` and `max_premium: -2.50` (a 2.50 to 3.50 credit band). See [`docs/strategy.md`](../../docs/strategy.md) section 4.
 - Uses `ib.errorEvent -= self._on_ib_error` in `stop()` although it never subscribed; harmless.

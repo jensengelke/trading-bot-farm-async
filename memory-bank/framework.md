@@ -49,7 +49,7 @@ Design choices: asyncio throughout (one thread, many timers and subscriptions, `
 | `BrokerExitOrders` | `broker_exits.py` | GTC take-profit (LMT) and stop (STP or STP LMT) in one OCA group |
 | `PositionMonitor` | `position_monitor.py` | First-leg-expiry deadline, race-safe managed exit (lock, cancel competing exits, confirm, chase) |
 | Entry conditions | `entry_conditions.py` | Evaluator short-circuits entry when any condition fails. Types in `EntryConditionEvaluator.CONDITION_TYPES`: `SMA` (`SMACondition`, price vs N-day SMA from daily bars), `underlying_intraday_move` (vs today's open), `VIX` (level vs threshold) |
-| Exit conditions | `exit_conditions.py` | `ExitConditionEvaluator.CONDITION_TYPES` has `position_delta` (`PositionDeltaCondition`, position delta from `calculate_position_greeks` vs limits). **Prepared, not wired in:** `strategy` constructs the evaluator but nothing calls it. It will be used by later strategies |
+| Exit conditions | `exit_conditions.py` | `ExitConditionEvaluator.CONDITION_TYPES` has `position_delta` (`PositionDeltaCondition`, position delta from `calculate_position_greeks` vs limits). `calculate_position_greeks` takes legs with a signed `ratio` and a `con_id` (or symbol, expiration, strike, right) and returns `None` when a leg cannot be qualified or has no greeks. Evaluated by the `strategy` bot ([bots/strategy.md](bots/strategy.md)) |
 | `find_option_by_delta` | `option_utils.py` | Delta-based strike search: qualifies strikes in batches (`batch_size` 20) and requests Greeks with `reqMktData(contract, "106")`; if the best match sits on the edge of the searched range it also tries `alternate_strikes` (for example ITM strikes). Used by `strategy` for `strike_selection: delta` (other modes: `underlying_offset`, `leg_offset`) |
 | Account and notification helpers | `account_service.py`, `formatters.py`, `telegram_client.py`, `option_spreads.py` | Timeout-guarded account snapshots, HTML formatters, non-blocking Telegram client (`get_telegram_client` resolves credentials from system config; besides `send_message` it has `inline_keyboard`, `send_message_with_id`, `edit_message_text`, `answer_callback_query` and the long-poll `get_updates`, not used by any bot yet), credit-spread pairing and take-profit audit |
 | Indicators and daily closes | `indicators.py`, `daily_closes.py` | `sma`, `ema`, `rsi` as TradingView (`ta.sma`, `ta.ema` with SMA seed, `ta.rsi` with Wilder smoothing; last value or `None`). `fetch_daily_closes(ib, contract, today)` returns a `DailyCloseSeries` of closed days only (bars dated `today` or later are dropped; `last_close`, `previous_close`). Not used by any bot yet |
@@ -82,9 +82,7 @@ Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 
 ## Known gaps
 
-| Gap | Where | Note |
-|---|---|---|
-| Exit conditions not evaluated | `bots/strategy/bot.py` | Framework code is ready; later strategies will use it |
+None recorded.
 
 ## Extending
 

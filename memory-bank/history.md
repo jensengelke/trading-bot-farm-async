@@ -4,6 +4,8 @@ Completed work, newest first. One or two lines each. Details live in git history
 
 ## 2026-12
 
+- 2026-12-22: `strategy` bot evaluates `exit_conditions` every 60 s for its `OPEN` positions and closes them with a chased SELL limit order (`_exit_monitor_loop`, `_close_position`); `calculate_position_greeks` takes `con_id` legs and returns `None` for incomplete greeks. 10 new tests (345 pass), no live run yet.
+
 - 2026-12-22: `dax_income` bot (`bots/dax_income/`, `config/main/dax_income.yaml`): entry conditions, ranked put credit spread proposals with Accept/Refresh/Reject buttons, DAY limit order at mid, GTC take profit after the fill, hedge butterfly proposal, VIX alarm message; exits not automated. 47 new tests (335 pass). First live run 2026-12-22: proposal and order worked, the order was cancelled by hand and reported as not filled. Messages show a copyable leg string.
 - 2026-12-22: `dax_income` groundwork: `framework/indicators.py` (SMA/EMA/RSI as TradingView, checked against Wilder's RSI example), `framework/daily_closes.py` (closed daily bars, previous close), `TelegramClient` extension (`inline_keyboard`, `send_message_with_id`, `edit_message_text`, `answer_callback_query`, `get_updates`); 30 new tests (288 pass).
 

@@ -88,7 +88,7 @@ All configured entry conditions must pass (`AND` logic) for the trade to trigger
 
 ### Exit Conditions (`exit_conditions[]`)
 
-Optional conditions monitored to trigger an early position close:
+Optional conditions monitored to trigger an early position close. Every 60 seconds the bot evaluates them for each of its `OPEN` positions; when all conditions are met it closes the position with a SELL limit order on the combo, starting at the current mid price and stepping 0.05 toward the market after each `price_adjustment_wait_seconds`, up to `max_price_adjustments` times. The take profit and stop loss stay in place until the close order fills, then they are cancelled. If the close order does not fill it is cancelled and the position is checked again at the next interval. Positions are checked against the conditions in the current config; if the greeks of a leg are not available the position is not evaluated.
 
 | Parameter | Type | Required / Default | Constraints / Allowed Values | Description |
 | :--- | :--- | :--- | :--- | :--- |
