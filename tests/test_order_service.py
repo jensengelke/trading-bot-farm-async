@@ -482,6 +482,54 @@ class TestOrderErrors(OrderServiceTestCase):
         self.assertEqual(stored["status"], "Inactive")
         self.assertEqual(self.pm.get_position(p.position_id).status, "CANCELLED")
 
+    def protection_listener_calls(self):
+        calls = []
+        self.service.add_protection_rejected_listener(lambda *args: calls.append(args))
+        return calls
+
+    def open_position_with_protection(self):
+        p = self.new_position()
+        open_trade = self.place(p, LimitOrder("BUY", 1, -1.3), ROLE_OPEN)
+        self.set_status(open_trade, "Filled", filled=1, avg=-1.3)
+        tp = self.place(p, LimitOrder("SELL", 1, -0.3), ROLE_TAKE_PROFIT)
+        sl = self.place(p, StopOrder("SELL", 1, -2.6), ROLE_STOP_LOSS)
+        self.set_status(tp, "Submitted")
+        self.set_status(sl, "Submitted")
+        return p, tp, sl
+
+    def test_rejected_protective_order_notifies_listeners(self):
+        calls = self.protection_listener_calls()
+        p, tp, sl = self.open_position_with_protection()
+        self.ib.errorEvent.emit(sl.order.orderId, 201, "Order rejected - reason: price", None)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((calls[0][0], calls[0][2]), (p.position_id, 201))
+        # IB cancelling a protective order of an open position on its own is a problem too
+        self.ib.errorEvent.emit(tp.order.orderId, 202, "Order Canceled - reason:", None)
+        self.assertEqual(len(calls), 2)
+
+    def test_own_cancel_of_protective_order_is_no_rejection(self):
+        calls = self.protection_listener_calls()
+        p, tp, sl = self.open_position_with_protection()
+        self.service.cancel_order(self.ib, tp)
+        self.ib.errorEvent.emit(tp.order.orderId, 202, "Order Canceled - reason:", None)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.pm.get_order(tp.order.orderRef)["error_code"], 202)
+
+    def test_cancel_after_the_close_fill_is_no_rejection(self):
+        calls = self.protection_listener_calls()
+        p, tp, sl = self.open_position_with_protection()
+        self.execute(tp, "E2", 1, -0.3, side="SLD")
+        self.set_status(tp, "Filled", filled=1, avg=-0.3)   # cancels the stop loss (framework)
+        self.ib.errorEvent.emit(sl.order.orderId, 202, "Order Canceled - reason:", None)
+        self.assertEqual(calls, [])
+
+    def test_order_warning_on_protective_order_is_no_rejection(self):
+        calls = self.protection_listener_calls()
+        p, tp, sl = self.open_position_with_protection()
+        self.ib.errorEvent.emit(sl.order.orderId, 2109, "Order Event Warning: Outside Regular Trading Hours is ignored", None)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.pm.get_order(sl.order.orderRef)["error_code"], 2109)
+
     def test_errors_of_other_requests_are_ignored(self):
         p = self.new_position()
         trade = self.place(p, LimitOrder("BUY", 1, 1.0), ROLE_OPEN)

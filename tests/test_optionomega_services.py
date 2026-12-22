@@ -164,6 +164,37 @@ class TestEntryScheduler(unittest.TestCase):
         self.assertFalse(can_enter)
         self.assertIn("already consumed/latched", reason)
 
+    def test_every_fixed_time_is_its_own_entry(self):
+        entry_cfg = EntryConfig(
+            frequency=FrequencyConfig(type="daily"),
+            times=["13:35", "13:40", "13:45"],
+            execution={"order_type": "limit", "mid_sampling_seconds": 0, "price_increment": 0.01, "wait_seconds": 1, "max_attempts": 1, "max_adverse_price_change": 0.05},
+        )
+        scheduler = EntryScheduler("bot1", entry_cfg, self.pm, self.logger)
+
+        first = NY_TZ.localize(datetime(2026, 11, 2, 13, 35, 0))
+        self.assertTrue(scheduler.can_attempt_entry(first)[0])
+        self.assertTrue(scheduler.consume_latch("Triggered", dt=first))
+
+        # The same time is used up, the next listed time is still available
+        can_enter, reason = scheduler.can_attempt_entry(first)
+        self.assertFalse(can_enter)
+        self.assertIn("already consumed/latched", reason)
+        second = NY_TZ.localize(datetime(2026, 11, 2, 13, 40, 0))
+        self.assertTrue(scheduler.can_attempt_entry(second)[0])
+        # A cycle that crosses the minute boundary after the match still consumes the matched slot
+        late = NY_TZ.localize(datetime(2026, 11, 2, 13, 40, 2))
+        self.assertTrue(scheduler.consume_latch("Triggered", dt=late))
+        self.assertFalse(scheduler.consume_latch("Again", dt=second))
+        self.assertFalse(scheduler.can_attempt_entry(second)[0])
+
+        # A time that is not listed never enters
+        self.assertFalse(scheduler.can_attempt_entry(NY_TZ.localize(datetime(2026, 11, 2, 13, 41, 0)))[0])
+
+        # The next trading day starts with all times free again
+        next_day = NY_TZ.localize(datetime(2026, 11, 3, 13, 35, 0))
+        self.assertTrue(scheduler.can_attempt_entry(next_day)[0])
+
 
 class TestBrokerExitOrders(unittest.TestCase):
 
@@ -275,12 +306,17 @@ class TestLimitChaserAsync(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result.success)
         self.ib.cancelOrder.assert_called()
+        # IB rejects an empty time in force on a combo (error 10052)
+        self.assertEqual(active_trade.order.tif, "DAY")
 
     async def test_soft_exit_bounded_by_natural_bid(self):
         pos = self.order_service.create_position("bot1", {"dte": 0}, "SPY", quantity=1)
         contract = Contract(conId=100, symbol="SPY")
 
+        placed = []
+
         def mock_place(c, o):
+            placed.append(o)
             return Trade(c, o, OrderStatus(orderId=o.orderId, status="Submitted"))
 
         self.ib.placeOrder.side_effect = mock_place
@@ -301,6 +337,7 @@ class TestLimitChaserAsync(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result.success)
         self.ib.cancelOrder.assert_called()
+        self.assertEqual(placed[0].tif, "DAY")
 
     async def test_entry_chase_with_unset_status_numbers(self):
         """ib_async 3.x: a Filled status without numbers; price and size come from trade.fills."""

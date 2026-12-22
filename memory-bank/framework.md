@@ -44,7 +44,7 @@ Design choices: asyncio throughout (one thread, many timers and subscriptions, `
 | `db_schema.py` | | DDL and version check. Description: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md) |
 | `db_transfer.py` | | Export/import of all seven tables (`db_tool.py`) |
 | `MarketDataService` | `market_data_service.py` | Reference-counted ticker subscriptions per contract, freshness check, spread mark and natural bid/ask |
-| `EntryScheduler` | `entry_scheduler.py` | New York trading days, fixed times or floating window, atomic daily latch |
+| `EntryScheduler` | `entry_scheduler.py` | New York trading days, fixed times (each time is its own entry, latch per day and time) or floating window (one entry per day), atomic latch |
 | `LimitChaser` | `limit_chaser.py` | `chase_entry` (bounded by `max_adverse_price_change`), `chase_soft_exit` (mid toward natural side, never market) |
 | `BrokerExitOrders` | `broker_exits.py` | GTC take-profit (LMT) and stop (STP or STP LMT) in one OCA group |
 | `PositionMonitor` | `position_monitor.py` | First-leg-expiry deadline, race-safe managed exit (lock, cancel competing exits, confirm, chase) |
@@ -64,6 +64,8 @@ Design choices: asyncio throughout (one thread, many timers and subscriptions, `
 
 Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 
+Protection rejected listeners (`add_protection_rejected_listener`) are called for errors on a take profit or stop loss order, except warnings (codes 2100 to 2199) and error 202 "Order Canceled" for a cancel the service requested (`_cancel_requested`) or for a position that is `CLOSED` / `EXIT_WORKING` / `EXIT_CANCEL_PENDING`. The service is shared by all bots, so a listener must check the `bot_id` of the order ref (`optionomega` does).
+
 ## Connection handling (as implemented)
 
 - The farm connects directly via `connectAsync(host, port, clientId)`.
@@ -82,7 +84,8 @@ Exact statuses: [`docs/schema/schema-v4.md`](../docs/schema/schema-v4.md).
 
 ## Known gaps
 
-- **False `PROTECTION REJECTED` after a close (found 2026-12-22 on paper, not fixed):** `OrderService._on_error` calls the protection-rejected listeners for every IB error on a take profit or stop loss order, including 202 "Order Canceled", which IB sends when `_cancel_remaining_orders` cancels them after a closing fill. Also, the listeners are global: the `optionomega` bot (`bots/optionomega/bot.py`, `_on_protection_rejected`) reacts to orders of other bots (`strategy_demo`), logs CRITICAL and sets `_protection_failed`, which stops its entries until the farm restarts. Fix idea: ignore 202 (and other informational codes) for orders that are already `Cancelled`/their position `CLOSED`, and let a bot react only to its own `bot_id`. No test covers the listener yet.
+- **Restart or reconnect after a close (found 2026-12-22 on paper, NOT fixed, priority):** the replayed `Filled` status of a close order after a farm restart or an IB reconnect hits `_apply_final_status` with the position already `CLOSED` and sets it to `NEEDS_RECONCILIATION` (`CRITICAL ... racing second fill`). Can hit live bots after the daily Gateway autorestart. See `docs/todo.md`.
+- **Entry latch (OptionOmega, changed 2026-12-22):** every fixed entry time is its own entry (latch key `date HH:MM`), only a floating entry is limited to one per day (key `date`). A skipped entry (premium filter) still uses its slot. `max_open_positions` limits concurrent positions, so several times need a higher value. The scheduler still skips a used slot without a log line.
 - **Silent missing market data (found 2026-12-22):** a `reqMktData` without ticks leaves only `last=None, close=None` in the bot log. On the paper Gateway the cause was IB error 10197, which appeared neither in the bot log nor in the system log of that run (reproduced with a separate read-only client). See `docs/todo.md`.
 
 ## Extending

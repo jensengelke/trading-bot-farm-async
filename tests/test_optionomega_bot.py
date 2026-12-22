@@ -372,6 +372,13 @@ class TestPositionMonitoring(OptionOmegaBotTestCase):
         await bot._run_cycle()
         bot._evaluate_entry.assert_not_awaited()
 
+    async def test_protection_rejection_of_another_bot_is_ignored(self):
+        bot = await self.make_bot()
+        bot._on_protection_rejected("p1", "strategy_demo:p1:stoploss", 201, "rejected")
+        self.assertFalse(bot._protection_failed)
+        bot._on_protection_rejected("p2", "oo_test:p2:stoploss", 201, "rejected")
+        self.assertTrue(bot._protection_failed)
+
     async def test_deadline_closes_the_position_with_the_soft_exit_chaser(self):
         bot = await self.entry_bot()
         position = self.create_open_position(bot, signed_entry_price=2.0)

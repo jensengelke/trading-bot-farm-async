@@ -42,7 +42,7 @@ from framework.entry_conditions import EntryConditionEvaluator
 from framework.entry_scheduler import EntryScheduler
 from framework.limit_chaser import LimitChaser
 from framework.market_data_service import MarketDataService
-from framework.order_service import PROTECTIVE_ROLES, ROLE_CLOSE
+from framework.order_service import PROTECTIVE_ROLES, ROLE_CLOSE, parse_order_ref
 from framework.position_manager import VirtualPosition
 from framework.position_monitor import PositionMonitor
 
@@ -86,6 +86,10 @@ class Bot(BotBase):
         self.position_manager = self.order_service.position_manager
 
     def _on_protection_rejected(self, position_id: str, order_ref: str, code: int, msg: str) -> None:
+        # The order service is shared by all bots: react only to the orders of this bot
+        parts = parse_order_ref(order_ref)
+        if parts is not None and parts.bot_id != self.bot_id:
+            return
         self.logger.critical(
             f"PROTECTION REJECTED for position {position_id} ({order_ref}): [{code}] {msg}. "
             f"Halting further entries for safety!"

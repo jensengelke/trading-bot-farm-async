@@ -7,7 +7,7 @@ and the export/import tool.
 Tables
 ------
 bots               Configuration versions keyed by (bot_id, version_id).
-entry_latches      Once-per-day floating entry latch keyed by (bot_id, trading_date).
+entry_latches      Entry latch keyed by (bot_id, trading_date); the key is the date (floating) or 'date HH:MM' (fixed time).
 virtual_positions  Virtual positions with strict lifecycle status CHECK constraint.
 position_legs      Per-leg contract details, ratio, expiry, status, keyed by (position_id, leg_id).
 orders             Framework-tracked orders keyed by unique order_ref.

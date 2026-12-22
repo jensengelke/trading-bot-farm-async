@@ -34,11 +34,11 @@ Configuration versions. A new row appears whenever a bot starts with a YAML cont
 | config | TEXT | Canonical config JSON |
 
 ### entry_latches
-At most one floating entry per bot and trading day.
+At most one floating entry per bot and trading day, and one entry per bot, day and listed time for fixed entry times.
 
 | Column | Type | Notes |
 |---|---|---|
-| bot_id, trading_date | TEXT | PK. `trading_date` is the America/New_York date (`EntryScheduler.get_ny_date_str`) |
+| bot_id, trading_date | TEXT | PK. `trading_date` is the America/New_York date (`EntryScheduler.get_ny_date_str`) for a floating entry, or `date HH:MM` (for example `2026-12-22 13:40`) for a fixed entry time; the column holds the key, no schema change |
 | triggered_at | TEXT | |
 | trigger_reason | TEXT | |
 | position_id | TEXT | Position created for this latch, if any |

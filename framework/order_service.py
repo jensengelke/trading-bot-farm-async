@@ -134,6 +134,9 @@ class OrderService:
         # IB orderId -> orderRef of the framework orders of this session. IB reports errors
         # by orderId only, so this maps a rejection back to the order (and its bot).
         self._order_refs_by_id: Dict[int, str] = {}
+        # orderRefs this service asked IB to cancel: the answering error 202 "Order Canceled" is
+        # the expected result, not a rejected protection
+        self._cancel_requested: set = set()
         self._request_tracker = get_request_tracker()
         self._on_protection_rejected_listeners: List[Callable] = []
         self._on_partial_fill_listeners: List[Callable] = []
@@ -446,6 +449,7 @@ class OrderService:
                 "event_type": "cancel_requested",
                 "status": stored.get("status"),
             })
+        self._cancel_requested.add(order_ref)
         ib.cancelOrder(trade.order)
 
     async def wait_for_cancel(
@@ -477,6 +481,7 @@ class OrderService:
             if parts.role in PROTECTIVE_ROLES:
                 self.logger.info(f"Preserving protective order {trade.order.orderRef}")
                 continue
+            self._cancel_requested.add(trade.order.orderRef)
             ib.cancelOrder(trade.order)
             cancelled.append(trade.order.orderRef)
             self.logger.info(f"Cancelled order {trade.order.orderRef}")
@@ -528,6 +533,23 @@ class OrderService:
         except Exception as e:
             self.logger.error(f"Error persisting commission: {e}", exc_info=True)
 
+    def _is_expected_protection_event(self, order_ref: str, position_id: str, error_code: int) -> bool:
+        """
+        IB messages about a take profit / stop loss that are no rejection: warnings (2100 to 2199,
+        e.g. 2109 "Outside Regular Trading Hours is ignored") and error 202 "Order Canceled" for a
+        cancel this service requested, or for an order of a position that is closed or being closed
+        (the OCA sibling of a filled exit order).
+        """
+        if 2100 <= error_code < 2200:
+            return True
+        if error_code != 202:
+            return False
+        if order_ref in self._cancel_requested:
+            self._cancel_requested.discard(order_ref)
+            return True
+        position = self.position_manager.get_position(position_id)
+        return position is not None and position.status in ("CLOSED", "EXIT_WORKING", "EXIT_CANCEL_PENDING")
+
     def _on_error(self, req_id: int, error_code: int, error_string: str, contract: Any) -> None:
         """Persist why IB rejected, cancelled or warned about a framework order."""
         order_ref = self._order_refs_by_id.get(req_id)
@@ -554,6 +576,8 @@ class OrderService:
             parts = parse_order_ref(order_ref)
             if parts and parts.role in PROTECTIVE_ROLES:
                 pos_id = stored["position_id"] if stored else parts.position_id
+                if self._is_expected_protection_event(order_ref, pos_id, error_code):
+                    return
                 for listener in self._on_protection_rejected_listeners:
                     try:
                         listener(pos_id, order_ref, error_code, error_string)
@@ -671,6 +695,7 @@ class OrderService:
                 if trade.order.orderRef == except_order_ref:
                     continue
                 self.logger.info(f"Cancelling {trade.order.orderRef}: position {position_id} is closed")
+                self._cancel_requested.add(trade.order.orderRef)
                 ib.cancelOrder(trade.order)
 
     @staticmethod

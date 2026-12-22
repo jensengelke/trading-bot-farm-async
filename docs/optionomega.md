@@ -8,7 +8,7 @@ The `optionomega` bot is a production options trading bot modeled after OptionOm
 - **Strict Pydantic Validation**: Uses `extra: "forbid"` across all models. Rejects backtest-only properties or artificial slippage configurations; live execution measures slippage in real-time.
 - **Exchange-Aware Scheduling & Floating Entry Windows**:
   - Supports daily, weekly, monthly, or specific-date schedules.
-  - Floating entry windows (`floating_entry`) evaluate entry conditions continuously between `min_time` and `max_time`, consuming an atomic daily entry latch (`entry_latches` table) to guarantee exactly one entry per trading day.
+  - Floating entry windows (`floating_entry`) evaluate entry conditions continuously between `min_time` and `max_time`, consuming an atomic daily entry latch (`entry_latches` table) to guarantee exactly one entry per trading day. Fixed entry times (`times`) are different: every listed time is its own entry (five times = up to five positions a day), each consumed once per day and time.
 - **Quote Quality Filtering**:
   - Rejects entry or exit pricing if leg bid/ask spreads exceed `max_leg_bid_ask_width` or if market data quotes are older than `max_quote_age_seconds`.
 - **Bounded Limit Chaser**:
@@ -126,7 +126,7 @@ The `entry` block defines timing, market conditions, quote filters, and executio
 | :--- | :--- | :--- | :--- | :--- |
 | `frequency` | `object` | **Required** | Valid `FrequencyConfig` | Trading day schedule. See [Entry Frequency](#entry-frequency-entryfrequency). |
 | `blackout_dates` | `list[string]` | Optional (`[]`) | Format `"YYYY-MM-DD"` | Explicit calendar dates when entries are suppressed. |
-| `times` | `list[string]` | Optional (`[]`) | Format `"HH:MM"` | Fixed entry execution times. If `floating_entry` is enabled, maximum 1 time is permitted. |
+| `times` | `list[string]` | Optional (`[]`) | Format `"HH:MM"` | Fixed entry execution times (New York time). Every listed time is a separate entry, tried once per trading day; `allocation.max_open_positions` limits how many positions may be open at once. If `floating_entry` is enabled, maximum 1 time is permitted. |
 | `floating_entry` | `object` | Optional (`null`) | Valid `FloatingEntryConfig` | Floating entry evaluation window. See [Floating Entry](#floating-entry-entryfloating_entry). |
 | `conditions` | `list[object]` | Optional (`[]`) | List of condition objects | Market indicators evaluated prior to entry. See [Entry Conditions](#entry-conditions-entryconditions). |
 | `min_credit_for_open` | `float` | Optional (`null`) | `>= 0` | Explicit credit lower bound. Mutually exclusive with `option_omega_*` bounds. |
@@ -338,9 +338,9 @@ exit:
 2. **Acyclic Parent References**:
    - Legs using `type: "offset"` must point to an existing parent leg `id`. Self-references and circular offset graphs are caught and rejected during startup validation.
 3. **Daily Entry Latching**:
-   - Upon meeting entry conditions, the bot atomically records an entry latch into the SQLite `entry_latches` table for the current `(bot_id, trading_date)`. This guarantees no duplicate entries occur on the same trading day even after bot reboots.
+   - Upon meeting entry conditions, the bot atomically records an entry latch into the SQLite `entry_latches` table for the current `(bot_id, trading_date)`. For a floating entry `trading_date` is the New York date (one entry per day); for a fixed entry time it is the date plus the time (`2026-12-22 13:40`), so each listed time is used once per day. This guarantees no duplicate entries for the same day or time even after bot reboots.
 4. **Runtime Behavior** (details in [`memory-bank/bots/optionomega.md`](../memory-bank/bots/optionomega.md)):
-   - Each cycle first handles open positions (deadline close, or placing the broker GTC take profit / stop loss when none is working), then evaluates entry. The latch is consumed after the conditions are met and before strikes are selected, so a skipped entry (no quote, premium outside the filters, unlisted exact strike) still uses the day.
+   - Each cycle first handles open positions (deadline close, or placing the broker GTC take profit / stop loss when none is working), then evaluates entry. The latch is consumed after the conditions are met and before strikes are selected, so a skipped entry (no quote, premium outside the filters, unlisted exact strike) still uses the day (floating) or that time (fixed times).
    - `test_mode: true` runs conditions, strike selection and pricing, logs the result and sends no order and creates no position (the latch is still consumed).
    - With `close_full_position_before_first_leg_expires: true` the entry is rejected when IB trading hours do not give the session close of the first expiry date.
    - A failed take profit / stop loss placement halts further entries (CRITICAL log) and needs the operator.

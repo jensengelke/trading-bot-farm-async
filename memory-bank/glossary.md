@@ -29,7 +29,7 @@
 | **Chase / chaser** | Stepping a limit price toward a fill in small increments. `LimitChaser` is the bounded framework version. |
 | **Bracket / protective orders** | GTC take-profit and stop-loss orders placed after entry. |
 | **OCA** | One-Cancels-All group: when one member fills the others are cancelled by the broker. |
-| **Entry latch** | A row in `entry_latches` that allows at most one floating entry per bot and New York trading day. |
+| **Entry latch** | A row in `entry_latches` that allows at most one floating entry per bot and New York trading day, or one entry per listed fixed time and day (key `date HH:MM`). |
 | **Soft exit** | A planned close (deadline, delta, time) done with the limit chaser, never a market order. |
 | **Hard stop** | The broker stop-loss order. |
 | **SPX / SPXW** | SPX index monthly options / weekly options trading class. Must be disambiguated when qualifying contracts. |

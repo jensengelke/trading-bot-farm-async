@@ -16,7 +16,7 @@ type: optionomega
 # Free label for logs and reports.
 name: "XSP 0DTE put credit spread (paper demo)"
 # true  = run conditions, strike selection and pricing, log the result, send NO order and create
-#         no position (the day's entry latch is still used up). Start with true.
+#         no position (the entry slot is still used up, see entry.times). Start with true.
 # false = place real orders (paper here).
 test_mode: false
 
@@ -59,13 +59,13 @@ legs:
     dte: 0
     strike:
       type: delta
-      value: 20
+      value: 40
 
   - id: long_put
     action: buy
     right: put
     qty: 1
-    dte: 0
+    dte: 1
     strike:
       type: offset
       parent: short_put
@@ -103,15 +103,19 @@ entry:
   # Dates ("YYYY-MM-DD") on which no entry is made, whatever the frequency says.
   blackout_dates: ["2026-12-25"]
 
-  # When to enter. At most ONE entry per trading day (a daily latch in the database; it is used up
-  # as soon as the conditions are met, even if strikes or prices then make the entry fail).
-  # Either fixed times ("HH:MM", New York time, must match the minute; several allowed) ...
-  times: []
+  # When to enter. Either fixed times ("HH:MM", New York time, must match the minute). EVERY listed
+  # time is its own entry: five times = up to five positions a day (allocation.max_open_positions
+  # must allow that many open at once). Each time is tried once per day (a latch per day and time
+  # in the database, used up as soon as the conditions are met, even if strikes or prices then
+  # make that entry fail; a restart does not repeat it). To test a time again the same day: delete
+  # its row ("YYYY-MM-DD HH:MM") from table entry_latches of the instance database ...
+  times: ["14:09", "13:55", "14:00"]
   #times: ["10:30"]
   # ... or a floating window: from min_time on, every cycle (60 s) checks the conditions and enters
-  # as soon as they hold, until max_time. Floating entry cannot be combined with more than one time.
+  # as soon as they hold, until max_time. Only a floating entry is limited to ONE entry per trading
+  # day (latch "YYYY-MM-DD"); it cannot be combined with more than one fixed time.
   floating_entry:
-    enabled: true
+    enabled: false
     min_time: "10:00"
     max_time: "11:00"
 
@@ -137,10 +141,10 @@ entry:
   # Premium filter on the sampled combo mid price. Use ONE family; mixing both is rejected at startup.
   # Explicit family (magnitudes, >= 0). A credit quote is checked against the credit pair, a debit
   # quote against the debit pair; a side without any bound is not traded. null = no bound.
-  min_credit_for_open: 0.20
-  max_credit_for_open: 2.00
-  min_debit_for_open: null
-  max_debit_for_open: null
+  min_credit_for_open: null
+  max_credit_for_open: null
+  min_debit_for_open: 0.1
+  max_debit_for_open: 0.80
   # OptionOmega family: one pair of magnitudes for credit or debit alike.
   option_omega_min_entry_premium: null
   option_omega_max_entry_premium: null
@@ -192,7 +196,7 @@ exit:
   # price, the TP/SL orders are cancelled first). It needs the minutes and `execution` below.
   # With it on, an entry is rejected when IB does not list the session close of that expiry date.
   close_full_position_before_first_leg_expires: true
-  close_full_position_before_first_leg_expires_minutes: 30
+  close_full_position_before_first_leg_expires_minutes: 110
 
   # Extra condition-based exits. NOT built yet: anything but [] stops the bot at startup.
   managed_exits: []

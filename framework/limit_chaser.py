@@ -67,7 +67,7 @@ class LimitChaser:
             tick_size=tick_size,
         )
 
-        order = LimitOrder(action="BUY", totalQuantity=quantity, lmtPrice=limit_price)
+        order = LimitOrder(action="BUY", totalQuantity=quantity, lmtPrice=limit_price, tif="DAY")
         trade = self.order_service.place_order(
             ib=ib,
             position_id=position_id,
@@ -173,7 +173,7 @@ class LimitChaser:
         limit_price = round_to_tick(current_mid, tick_size)
         floor_price = round_to_tick(natural_bid, tick_size)
 
-        order = LimitOrder(action="SELL", totalQuantity=quantity, lmtPrice=limit_price)
+        order = LimitOrder(action="SELL", totalQuantity=quantity, lmtPrice=limit_price, tif="DAY")
         trade = self.order_service.place_order(
             ib=ib,
             position_id=position_id,
