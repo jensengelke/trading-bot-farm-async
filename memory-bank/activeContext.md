@@ -29,6 +29,6 @@ Short on purpose. Finished work goes to [history.md](history.md) as one line. St
 ## Things to remember
 
 - `ibc_config.ini` files were removed from `config/bot` and `config/main` (2026-12-21), but their credentials are still in git history (`4226a1f`). Do not print them; rotation is a backlog item.
-- Tests: `python -m pytest tests -q` gives 345 passed on `ib_async` 3.1.0. `python -m unittest discover -s tests` works too; the async tests are `IsolatedAsyncioTestCase`, so no pytest plugin is needed.
+- Tests: `python -m pytest tests -q` gives 377 passed on `ib_async` 3.1.0. `python -m unittest discover -s tests` works too; the async tests are `IsolatedAsyncioTestCase`, so no pytest plugin is needed.
 - Paths in config use forward slashes.
-- Exit conditions are evaluated by the `strategy` bot (2026-12-22, unit-tested only; no live run yet, no strategy config uses `exit_conditions` today). The `optionomega` bot is a skeleton.
+- Exit conditions are evaluated by the `strategy` bot (2026-12-22, unit-tested only; no live run yet, no strategy config uses `exit_conditions` today). The `optionomega` bot is written and unit-tested but never run against a Gateway; paper validation is the next step ([`bots/optionomega.md`](bots/optionomega.md)).

@@ -213,6 +213,21 @@ class TestBrokerExitOrders(unittest.TestCase):
         self.assertEqual(sl_trade.order.tif, "GTC")
         self.assertEqual(pt_trade.order.ocaGroup, sl_trade.order.ocaGroup)
         self.assertTrue(pt_trade.order.ocaGroup.startswith("OCA_"))
+        self.assertEqual(sl_trade.order.triggerMethod, 0)
+
+    def test_stop_trigger_method_is_set_and_validated(self):
+        pos = self.order_service.create_position("bot1", {"dte": 0}, "SPY", quantity=1)
+        self.ib.placeOrder.side_effect = lambda c, o: Trade(c, o, OrderStatus(orderId=o.orderId, status="Submitted"))
+
+        _, sl_trade = self.exits.place_protective_exits(
+            ib=self.ib, position_id=pos.position_id, contract=Contract(conId=999, symbol="SPY"),
+            entry_price=2.00, filled_quantity=1, profit_target_cfg=None,
+            stop_loss_cfg=StopLossConfig(type="percent", value=50, trigger_method="last"),
+        )
+        self.assertEqual(sl_trade.order.triggerMethod, 2)
+
+        with self.assertRaises(ValueError):
+            StopLossConfig(type="percent", value=50, trigger_method="bogus")
 
 
 

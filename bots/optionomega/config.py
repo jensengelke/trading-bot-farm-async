@@ -171,6 +171,18 @@ class ProfitTargetConfig(StrictBaseModel):
     value: float = Field(..., gt=0)
 
 
+# IB trigger methods for stop orders (Order.triggerMethod)
+TRIGGER_METHODS = {
+    "default": 0,
+    "double_bid_ask": 1,
+    "last": 2,
+    "double_last": 3,
+    "bid_ask": 4,
+    "last_or_bid_ask": 7,
+    "midpoint": 8,
+}
+
+
 class StopLossConfig(StrictBaseModel):
     type: Literal["percent", "fixed_premium", "closing_premium"]
     value: float = Field(..., gt=0)
@@ -180,6 +192,10 @@ class StopLossConfig(StrictBaseModel):
 
     @model_validator(mode="after")
     def validate_stop_limit(self) -> "StopLossConfig":
+        if self.trigger_method not in TRIGGER_METHODS:
+            raise ValueError(
+                f"Unknown stop loss trigger_method '{self.trigger_method}', expected one of {sorted(TRIGGER_METHODS)}"
+            )
         if self.order_type == "stop_limit" and self.stop_limit_offset is None:
             raise ValueError("stop_limit_offset is required when stop loss order_type is stop_limit")
         return self

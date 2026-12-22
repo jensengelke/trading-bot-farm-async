@@ -89,8 +89,13 @@ Code and configuration changes for the framework and bots:
   - Connect `framework/exit_conditions.py` evaluation into `strategy` bot and future trading strategies.
   - Done for the `strategy` bot (2026-12-22, unit-tested only, not run against a Gateway). Future strategies use the same pieces (`ExitConditionEvaluator`, `calculate_position_greeks`).
 
-- [ ] **Complete OptionOmega bot**
-  - Implement strike selection, combo building, entry chase, broker exits, and deadline close (see [`docs/optionomega.md`](optionomega.md) and [`memory-bank/bots/optionomega.md`](../memory-bank/bots/optionomega.md)).
+- [x] **Complete OptionOmega bot** (2026-12-22, unit-tested only, not run against a Gateway)
+  - Done: entry conditions (adapter to `EntryConditionEvaluator`), strike selection (delta bisection, offsets, underlying offset, fixed), combo building, entry chase, broker take profit / stop loss, deadline close, restart recovery of missing protection, `align_to_minute`, stop `trigger_method`. See [`docs/optionomega.md`](optionomega.md) and [`memory-bank/bots/optionomega.md`](../memory-bank/bots/optionomega.md).
+  - Open, see the next item.
+
+- [ ] **Validate the OptionOmega bot on paper, then enable it**
+  - Release gate of [`optionomega_bot_plan.md`](optionomega_bot_plan.md): IB accepts the BAG limit order with `SMART`, the GTC take profit / stop loss as one OCA group on the combo, the soft-exit close and the stop `trigger_method`. Check the tick (coarsest leg `minTick`) and the `liquidHours` parsing against a real contract, and how long the delta bisection takes. Then add a config to `config/bot`.
+  - Not built: `exit.managed_exits` (no rule format defined; a non-empty list fails startup), condition `unit: points` and `timeframe: minute` (fail startup).
 
 - [x] **State reconciliation loop**
   - Done: `PositionReconciler` (`framework/reconciliation.py`) compares virtual database positions and legs against `ib.positions()`, detects expired legs and updates position status (`CLOSED` or `PARTIALLY_EXPIRED`), detects manual broker-side closes, cancels orphan protective orders, and marks mismatches as `NEEDS_RECONCILIATION`. Integrated into `OrderService.sync_from_ib` and available as a periodic background loop (`start_reconciliation_loop`). Tests in `tests/test_reconciliation.py`.

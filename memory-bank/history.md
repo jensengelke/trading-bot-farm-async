@@ -53,3 +53,4 @@ Completed work, newest first. One or two lines each. Details live in git history
 - 2026-12-21: Removed unused `FlexConfig` and the required `flex` config section (`ConfigModel` now has `connection`, `database`, `telegram`); `flex` removed from both `.secret-config.yaml` files.
 - 2026-12-21: Live tests on XSP: fill during an outage (found and fixed `avgFillPrice = 0` after replay, `resolve_fill`), BAG fill rows and brackets, mid price sampling; backlog items closed.
 - 2026-12-21: Migrated to `ib_async` 3.1.0 (`requirements.txt` `ib_async>=3`): top-level imports, `OrderStatus` `None` numbers handled in `limit_chaser` (via `resolve_fill`), `order_service` and `formatters`, `CommissionReport.commissionAndFees`; 6 new tests (258 pass).
+- 2026-12-22: `optionomega` bot completed (entry conditions, strike selection, combo, entry chase, broker TP/SL, deadline close; 377 tests pass); not yet run against a Gateway.

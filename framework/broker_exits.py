@@ -9,7 +9,7 @@ import logging
 from typing import Optional, Tuple
 from ib_async import IB, Contract, LimitOrder, Order, StopLimitOrder, StopOrder, Trade
 
-from bots.optionomega.config import ProfitTargetConfig, StopLossConfig
+from bots.optionomega.config import TRIGGER_METHODS, ProfitTargetConfig, StopLossConfig
 from bots.optionomega.pricing import calculate_exit_target, round_to_tick
 from framework.order_service import OrderService, ROLE_STOP_LOSS, ROLE_TAKE_PROFIT
 
@@ -109,6 +109,7 @@ class BrokerExitOrders:
                     tif="GTC",
                 )
 
+            sl_order.triggerMethod = TRIGGER_METHODS[stop_loss_cfg.trigger_method]
             sl_order.ocaGroup = oca_group
             sl_order.ocaType = oca_type
             sl_order.outsideRth = False

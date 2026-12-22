@@ -83,7 +83,7 @@ One of the following strike selection types must be specified:
 | Parameter | Type | Required / Default | Constraints / Allowed Values | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `type` | `string` | **Required** | Must be `"delta"` | Selects strike nearest to target delta. |
-| `value` | `float` | **Required** | `-100.0` to `100.0` | Target delta value (e.g. `30` or `0.30`). |
+| `value` | `float` | **Required** | `-100.0` to `100.0` | Target delta value (e.g. `30` or `0.30`). The absolute value is used; values above 1 are percent, up to 1 a fraction. |
 
 #### 2. Offset Strike (`type: "offset"`)
 | Parameter | Type | Required / Default | Constraints / Allowed Values | Description |
@@ -161,10 +161,12 @@ The `entry` block defines timing, market conditions, quote filters, and executio
 | :--- | :--- | :--- | :--- | :--- |
 | `type` | `string` | **Required** | `"underlying_intraday_move"`, `"SMA"`, `"VIX"` | Indicator type. |
 | `direction` | `string` | Optional (`null`) | `"up"`, `"down"` | Direction for move indicators. |
-| `unit` | `string` | Optional (`null`) | `"percent"`, `"points"` | Unit for move thresholds. |
+| `unit` | `string` | Optional (`null`) | `"percent"`, `"points"` | Unit for move thresholds. Only `percent` (the default) is built; `points` fails startup. |
 | `threshold` | `float` | Optional (`null`) | Any float | Numeric threshold value. |
 | `period` | `integer` | Optional (`null`) | `>= 1` | Lookback period (e.g. for SMA). |
-| `timeframe` | `string` | Optional (`null`) | `"daily"`, `"minute"` | Timeframe for calculation. |
+| `timeframe` | `string` | Optional (`null`) | `"daily"`, `"minute"` | Timeframe for calculation. Only `daily` is built; `minute` fails startup. |
+
+All conditions must be met. `direction` is required: `underlying_intraday_move` up/down = the underlying is at least `threshold` percent above/below today's open; `SMA` up/down = price above/below the daily SMA of `period`; `VIX` up/down = VIX at or above/below `threshold`. A missing underlying price never fires a condition.
 
 #### Quote Filter (`entry.quote_filter`)
 | Parameter | Type | Required / Default | Constraints / Allowed Values | Description |
@@ -201,7 +203,7 @@ The `entry` block defines timing, market conditions, quote filters, and executio
 | `type` | `string` | **Required** | `"percent"`, `"fixed_premium"`, `"closing_premium"` | Stop loss formula mode. |
 | `value` | `float` | **Required** | `> 0` | Threshold value (e.g. `100.0` for 100% stop loss). |
 | `order_type` | `string` | Optional (`"stop"`) | `"stop"`, `"stop_limit"` | Order type for protective stop. |
-| `trigger_method` | `string` | Optional (`"default"`) | Valid IB trigger method | IB trigger method (e.g. `"default"`, `"double_bid_ask"`). |
+| `trigger_method` | `string` | Optional (`"default"`) | `"default"`, `"double_bid_ask"`, `"last"`, `"double_last"`, `"bid_ask"`, `"last_or_bid_ask"`, `"midpoint"` | IB trigger method of the stop order. |
 | `stop_limit_offset` | `float` | Conditional (`null`) | Any float | Limit price offset from stop trigger price. **Required** when `order_type: "stop_limit"`. |
 
 ---
@@ -212,7 +214,7 @@ The `entry` block defines timing, market conditions, quote filters, and executio
 | :--- | :--- | :--- | :--- | :--- |
 | `close_full_position_before_first_leg_expires` | `boolean` | **Required** | `true`, `false` | If `true`, closes full position prior to earliest leg expiration. |
 | `close_full_position_before_first_leg_expires_minutes` | `integer` | Conditional (`null`) | `>= 1` | Minutes prior to first leg expiration to trigger close. Required if close policy is enabled. |
-| `managed_exits` | `list[object]` | Optional (`[]`) | List of managed exit rules | Additional condition-based exit triggers. |
+| `managed_exits` | `list[object]` | Optional (`[]`) | Must be empty | Additional condition-based exit triggers. Not built yet: a non-empty list fails startup. |
 | `monitoring` | `object` | Optional (default sub-model) | Valid `ExitMonitoringConfig` | Position valuation polling cadence. See below. |
 | `execution` | `object` | Conditional (`null`) | Valid `ExitExecutionConfig` | Exit limit order chaser parameters. Required if close policy is enabled. See below. |
 
@@ -220,7 +222,7 @@ The `entry` block defines timing, market conditions, quote filters, and executio
 | Parameter | Type | Required / Default | Constraints / Allowed Values | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `interval_seconds` | `float` | Optional (`60.0`) | `> 0` | Seconds between position valuation checks. |
-| `align_to_minute` | `boolean` | Optional (`true`) | `true`, `false` | Whether checks sync to minute clock boundaries. |
+| `align_to_minute` | `boolean` | Optional (`true`) | `true`, `false` | Whether checks wake at the next multiple of `interval_seconds` of the clock (minute boundaries for 60). |
 
 #### Exit Execution (`exit.execution`)
 | Parameter | Type | Required / Default | Constraints / Allowed Values | Description |
@@ -337,7 +339,12 @@ exit:
    - Legs using `type: "offset"` must point to an existing parent leg `id`. Self-references and circular offset graphs are caught and rejected during startup validation.
 3. **Daily Entry Latching**:
    - Upon meeting entry conditions, the bot atomically records an entry latch into the SQLite `entry_latches` table for the current `(bot_id, trading_date)`. This guarantees no duplicate entries occur on the same trading day even after bot reboots.
-4. **Clean Schema v4 Persistence**:
+4. **Runtime Behavior** (details in [`memory-bank/bots/optionomega.md`](../memory-bank/bots/optionomega.md)):
+   - Each cycle first handles open positions (deadline close, or placing the broker GTC take profit / stop loss when none is working), then evaluates entry. The latch is consumed after the conditions are met and before strikes are selected, so a skipped entry (no quote, premium outside the filters, unlisted exact strike) still uses the day.
+   - `test_mode: true` runs conditions, strike selection and pricing, logs the result and sends no order and creates no position (the latch is still consumed).
+   - With `close_full_position_before_first_leg_expires: true` the entry is rejected when IB trading hours do not give the session close of the first expiry date.
+   - A failed take profit / stop loss placement halts further entries (CRITICAL log) and needs the operator.
+5. **Clean Schema v4 Persistence**:
    - The OptionOmega runtime operates exclusively with Database Schema Version 4 (`PRAGMA user_version = 4`), maintaining full relational integrity across:
      - `bots`: Registered bot instances and configuration version hashes.
      - `entry_latches`: Daily entry consumption records.
